@@ -1,0 +1,2308 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>丁香星愿 · Merry Christmas · To: Qq</title>
+<style>
+* { box-sizing: border-box; }
+html, body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: #04020b;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+    user-select: none;
+    -webkit-user-select: none;
+}
+canvas#c {
+    display: block;
+    cursor: pointer;
+}
+
+/* 顶部极简毛玻璃控制栏（圣诞树凝聚完成后优雅浮现） */
+#magic-ui {
+    position: fixed;
+    top: 18px;
+    right: 20px;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 10px;
+    opacity: 0;
+    transform: translateY(-8px);
+    pointer-events: none;
+    transition: opacity 0.9s ease, transform 0.9s ease;
+}
+#magic-ui.visible {
+    opacity: 1;
+    transform: translateY(0);
+    pointer-events: auto;
+}
+.btn-row {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+.magic-btn {
+    appearance: none;
+    border: 1px solid rgba(216, 180, 255, 0.34);
+    background: rgba(18, 9, 36, 0.56);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    color: #f4e8ff;
+    padding: 8px 14px;
+    border-radius: 999px;
+    font-size: 13px;
+    letter-spacing: 0.4px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    box-shadow: 0 4px 18px rgba(120, 60, 220, 0.22);
+    transition: all 0.25s ease;
+}
+.magic-btn:hover {
+    background: rgba(52, 24, 98, 0.72);
+    border-color: rgba(235, 206, 255, 0.65);
+    box-shadow: 0 4px 22px rgba(180, 120, 255, 0.42);
+    transform: translateY(-1px);
+}
+.magic-btn.active {
+    background: linear-gradient(135deg, rgba(168, 102, 252, 0.55), rgba(236, 146, 226, 0.48));
+    border-color: rgba(250, 232, 255, 0.78);
+    box-shadow: 0 0 20px rgba(200, 145, 255, 0.48);
+}
+
+/* 摄像头迷你手势视窗 */
+#cam-panel {
+    width: 184px;
+    border-radius: 14px;
+    overflow: hidden;
+    border: 1px solid rgba(220, 185, 255, 0.4);
+    background: rgba(12, 6, 26, 0.72);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    box-shadow: 0 8px 28px rgba(20, 6, 48, 0.65);
+    display: none;
+    flex-direction: column;
+}
+#cam-panel.open {
+    display: flex;
+}
+.cam-stage {
+    position: relative;
+    width: 184px;
+    height: 136px;
+    background: #0a0516;
+}
+#cam-video {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transform: scaleX(-1);
+    opacity: 0.85;
+}
+#cam-overlay {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    transform: scaleX(-1);
+    pointer-events: none;
+}
+#gesture-badge {
+    padding: 7px 10px;
+    font-size: 11.5px;
+    line-height: 1.35;
+    color: #ebd8ff;
+    text-align: center;
+    background: rgba(24, 11, 48, 0.85);
+    border-top: 1px solid rgba(215, 180, 255, 0.2);
+}
+
+/* 轻提示气泡 */
+#toast {
+    position: fixed;
+    top: 22px;
+    left: 50%;
+    transform: translateX(-50%) translateY(-10px);
+    z-index: 25;
+    padding: 8px 18px;
+    border-radius: 999px;
+    background: rgba(22, 10, 44, 0.72);
+    border: 1px solid rgba(224, 190, 255, 0.42);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    color: #f6ebff;
+    font-size: 13px;
+    letter-spacing: 0.5px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.45s ease, transform 0.45s ease;
+    white-space: nowrap;
+}
+#toast.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="toast"></div>
+
+<div id="magic-ui">
+    <div class="btn-row">
+        <button id="btn-cam" class="magic-btn" type="button">📷 开启手势魔法</button>
+        <button id="btn-morph" class="magic-btn" type="button">🐾 召唤两只小猫</button>
+    </div>
+    <div id="cam-panel">
+        <div class="cam-stage">
+            <video id="cam-video" playsinline muted autoplay></video>
+            <canvas id="cam-overlay" width="184" height="136"></canvas>
+        </div>
+        <div id="gesture-badge">🖐️ 张手变双猫 · ✊ 合手回圣诞树</div>
+    </div>
+</div>
+
+<script>
+(function () {
+'use strict';
+
+var canvas = document.getElementById('c');
+var ctx = canvas.getContext('2d');
+var TAU = Math.PI * 2;
+var W, H, dpr, focal;
+var CAM_D = 36.2;
+var CAM_Y = -1.35;
+
+var pointer = { x: 0.5, y: 0.5, tx: 0.5, ty: 0.5, active: false };
+var cursorDust = [];
+
+var treePoints = [], ribbonPoints = [], pendantPoints = [], baseRingPoints = [];
+var crownHeartPts = [], crownRingPts = [], floatingCharmPts = [];
+var skyStars = [], lilacBlossoms = [], bokeh = [];
+var butterflies = [];
+var rockets = [], bursts = [], skyFlashes = [], shockwaves = [];
+var sprites = [], fwSprites = [];
+
+// 形态切换状态：'tree' (丁香圣诞树) <-> 'cats' (两只可爱猫咪)
+var targetMode = 'tree';
+var morph = 0;          // 0 = 圣诞树, 1 = 两只猫咪
+var morphVel = 0;
+var uiShown = false;
+
+// ==================== 丁香紫高定主色板 ====================
+var PALETTE = [
+    [204, 158, 255], // 0: 纯正丁香紫
+    [232, 210, 255], // 1: 雾霭淡丁香
+    [175, 110, 252], // 2: 紫藤兰紫
+    [136, 72,  230], // 3: 皇家紫水晶
+    [244, 166, 236], // 4: 绯粉丁香
+    [248, 244, 255], // 5: 月光莹白
+    [255, 226, 176]  // 6: 星芒香槟金
+];
+
+var FW_COLORS = [
+    [206, 160, 255], // 0: 丁香紫
+    [235, 212, 255], // 1: 浅雾紫
+    [172, 105, 255], // 2: 紫藤色
+    [246, 162, 234], // 3: 绯粉紫
+    [250, 246, 255], // 4: 月光银白
+    [255, 224, 168], // 5: 流光香槟金
+    [170, 210, 255], // 6: 星河冰蓝紫
+    [255, 130, 210]  // 7: 浪漫玫粉紫
+];
+
+var FW_THEMES = [
+    [0, 1, 4],
+    [2, 5, 1],
+    [3, 0, 4],
+    [0, 6, 4],
+    [7, 1, 5]
+];
+
+function rand(max, min) {
+    if (min === undefined) min = 0;
+    return min + Math.random() * (max - min);
+}
+
+function edgePos() {
+    var e = Math.random();
+    if (e < 0.25) return [rand(W * 1.2, -W * 0.1), rand(-H * 0.12, -H * 0.02)];
+    if (e < 0.5) return [rand(W * 1.2, -W * 0.1), rand(H * 1.12, H * 1.02)];
+    if (e < 0.75) return [rand(-W * 0.12, -W * 0.02), rand(H * 1.2, -H * 0.2)];
+    return [rand(W * 1.02, W * 1.12), rand(H * 1.2, -H * 0.2)];
+}
+
+function makeSprite(rgb, coreStop) {
+    var s = 64, cv = document.createElement('canvas');
+    cv.width = cv.height = s;
+    var g = cv.getContext('2d');
+    var grad = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+    grad.addColorStop(0, 'rgba(255,255,255,1)');
+    grad.addColorStop(coreStop || 0.14, 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',0.95)');
+    grad.addColorStop(0.40, 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',0.32)');
+    grad.addColorStop(1, 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, s, s);
+    return cv;
+}
+
+// ==================== 两只可爱小猫的3D星尘采样器 ====================
+// 左猫：蓬松圆脸小奶猫（月光白+雾霭丁香配色，微微向右歪头）
+// 右猫：俏皮招手小奶猫（丁香紫+绯粉丁香配色，微微向左依偎，抬起一只小爪子）
+var CAT_SPECS = [
+    {
+        id: 0,
+        cx: -4.15, cy: -1.45,
+        headX: -4.15, headY: 1.55,
+        headRx: 2.55, headRy: 2.18,
+        tilt: 0.07,
+        bodyX: -4.15, bodyY: -3.05,
+        bodyRx: 2.32, bodyRy: 2.85,
+        furMain: 1, furOutline: 5, furAccent: 0, earInner: 4,
+        tailDir: -1,
+        wavePaw: false
+    },
+    {
+        id: 1,
+        cx: 4.15, cy: -1.65,
+        headX: 4.15, headY: 1.25,
+        headRx: 2.42, headRy: 2.08,
+        tilt: -0.09,
+        bodyX: 4.15, bodyY: -3.20,
+        bodyRx: 2.18, bodyRy: 2.72,
+        furMain: 0, furOutline: 1, furAccent: 4, earInner: 4,
+        tailDir: 1,
+        wavePaw: true
+    }
+];
+
+function rot2D(x, y, cx, cy, a) {
+    var ca = Math.cos(a), sa = Math.sin(a);
+    var dx = x - cx, dy = y - cy;
+    return [cx + dx * ca - dy * sa, cy + dx * sa + dy * ca];
+}
+
+function sampleTriangle(ax, ay, bx, by, cx, cy, onEdge) {
+    if (onEdge) {
+        var e = Math.random();
+        var t = Math.random();
+        if (e < 0.36) return [ax + (bx - ax) * t, ay + (by - ay) * t];
+        if (e < 0.72) return [bx + (cx - bx) * t, by + (cy - by) * t];
+        return [cx + (ax - cx) * t, cy + (ay - cy) * t];
+    }
+    var r1 = Math.sqrt(Math.random());
+    var r2 = Math.random();
+    return [
+        (1 - r1) * ax + r1 * (1 - r2) * bx + r1 * r2 * cx,
+        (1 - r1) * ay + r1 * (1 - r2) * by + r1 * r2 * cy
+    ];
+}
+
+function generateCatTargets(totalCount) {
+    var targets = [];
+    var perCat = Math.floor(totalCount / 2);
+
+    for (var ci = 0; ci < 2; ci++) {
+        var spec = CAT_SPECS[ci];
+        var count = (ci === 0) ? perCat : (totalCount - perCat);
+        for (var i = 0; i < count; i++) {
+            var u = i / count;
+            var x = 0, y = 0, z = 0;
+            var col = spec.furMain;
+            var sz = rand(0.28, 0.16);
+            var tailF = 0;
+            var p2;
+
+            if (u < 0.34) {
+                // 1. 圆润蓬松猫头（38%密集描边，轮廓清晰可爱）
+                var isEdge = Math.random() < 0.38;
+                var a = rand(TAU);
+                var rScale = isEdge ? rand(1.02, 0.96) : Math.sqrt(Math.random()) * 0.95;
+                // 脸颊两侧毛茸茸微鼓
+                var cheekFluff = 1 + 0.08 * Math.exp(-Math.pow((Math.sin(a) + 0.25) * 2.5, 2));
+                var lx = Math.cos(a) * spec.headRx * rScale * cheekFluff;
+                var ly = Math.sin(a) * spec.headRy * rScale;
+                p2 = rot2D(spec.headX + lx, spec.headY + ly, spec.headX, spec.headY, spec.tilt);
+                x = p2[0]; y = p2[1];
+                z = (1 - rScale * rScale) * 1.45 + rand(0.22, -0.22);
+                col = isEdge ? spec.furOutline : (Math.random() < 0.65 ? spec.furMain : spec.furAccent);
+                sz = isEdge ? rand(0.36, 0.24) : rand(0.25, 0.14);
+            } else if (u < 0.49) {
+                // 2. 两只立起来的尖耳 + 粉嫩内耳
+                var side = (i % 2 === 0) ? -1 : 1;
+                var isInner = Math.random() < 0.32;
+                var earEdge = Math.random() < 0.48;
+                var ax, ay, bx, by, ex, ey;
+                if (!isInner) {
+                    ax = spec.headX + side * spec.headRx * 0.22;
+                    ay = spec.headY + spec.headRy * 0.80;
+                    bx = spec.headX + side * spec.headRx * 0.96;
+                    by = spec.headY + spec.headRy * 0.34;
+                    ex = spec.headX + side * spec.headRx * 0.84;
+                    ey = spec.headY + spec.headRy * 1.62;
+                    col = earEdge ? spec.furOutline : spec.furMain;
+                } else {
+                    ax = spec.headX + side * spec.headRx * 0.36;
+                    ay = spec.headY + spec.headRy * 0.82;
+                    bx = spec.headX + side * spec.headRx * 0.82;
+                    by = spec.headY + spec.headRy * 0.52;
+                    ex = spec.headX + side * spec.headRx * 0.75;
+                    ey = spec.headY + spec.headRy * 1.36;
+                    col = spec.earInner;
+                }
+                var tp = sampleTriangle(ax, ay, bx, by, ex, ey, earEdge);
+                p2 = rot2D(tp[0], tp[1], spec.headX, spec.headY, spec.tilt);
+                x = p2[0]; y = p2[1];
+                z = 0.25 + rand(0.18, -0.18);
+                sz = earEdge ? rand(0.35, 0.23) : rand(0.25, 0.15);
+            } else if (u < 0.80) {
+                // 3. 坐姿圆嘟嘟小身子 + 胸前毛茸茸白围兜
+                var bEdge = Math.random() < 0.34;
+                var ba = rand(TAU);
+                var br = bEdge ? rand(1.02, 0.96) : Math.sqrt(Math.random()) * 0.96;
+                // 梨形坐姿（下半身稍宽，像乖巧坐着的小团子）
+                var pear = 1 + 0.14 * Math.max(0, -Math.sin(ba));
+                x = spec.bodyX + Math.cos(ba) * spec.bodyRx * br * pear;
+                y = spec.bodyY + Math.sin(ba) * spec.bodyRy * br;
+                z = (1 - br * br) * 1.35 + rand(0.25, -0.25);
+                var isChest = (!bEdge && Math.abs(x - spec.bodyX) < 1.05 && y > spec.bodyY - 0.5 && y < spec.bodyY + 1.85);
+                col = isChest ? 5 : (bEdge ? spec.furOutline : (Math.random() < 0.72 ? spec.furMain : spec.furAccent));
+                sz = bEdge ? rand(0.34, 0.22) : rand(0.26, 0.14);
+            } else if (u < 0.90) {
+                // 4. 可爱小肉垫爪子（右猫抬起一只招财小爪！）
+                var pSide = (i % 2 === 0) ? -1 : 1;
+                var pa = rand(TAU);
+                var pr = (Math.random() < 0.45) ? rand(1.0, 0.92) : Math.sqrt(Math.random()) * 0.92;
+                if (spec.wavePaw && pSide === -1) {
+                    // 俏皮抬起的左前爪（面向左猫/观众招手）
+                    x = spec.bodyX - 1.55 + Math.cos(pa) * 0.68 * pr;
+                    y = spec.bodyY + 1.35 + Math.sin(pa) * 0.82 * pr;
+                    z = 1.35 + rand(0.15, -0.15);
+                    col = (pr < 0.48) ? 4 : 5; // 粉色小肉垫！
+                } else {
+                    x = spec.bodyX + pSide * 0.88 + Math.cos(pa) * 0.72 * pr;
+                    y = spec.bodyY - spec.bodyRy * 0.88 + Math.sin(pa) * 0.52 * pr;
+                    z = 1.25 + rand(0.15, -0.15);
+                    col = (pr < 0.45) ? 4 : 5;
+                }
+                sz = rand(0.32, 0.20);
+            } else {
+                // 5. 优雅卷曲的动态大尾巴（会随时间轻柔摇摆！）
+                var tf = Math.random();
+                tailF = tf;
+                var dir = spec.tailDir;
+                var baseTx = spec.bodyX + dir * spec.bodyRx * 0.82;
+                var baseTy = spec.bodyY - spec.bodyRy * 0.68;
+                // S形俏皮上卷尾巴曲线
+                var tx = baseTx + dir * (tf * 2.55 + Math.sin(tf * Math.PI * 1.35) * 0.85);
+                var ty = baseTy + tf * 3.15 - Math.sin(tf * Math.PI) * 0.55;
+                var thickness = (0.36 - tf * 0.10);
+                var ta = rand(TAU);
+                x = tx + Math.cos(ta) * thickness * Math.random();
+                y = ty + Math.sin(ta) * thickness * Math.random();
+                z = -0.35 + Math.sin(tf * Math.PI) * 0.5 + rand(0.15, -0.15);
+                col = tf > 0.78 ? 5 : (Math.random() < 0.55 ? spec.furMain : spec.furOutline);
+                sz = rand(0.34, 0.20);
+            }
+
+            // 为每个粒子预计算炸开时的3D绚烂飞散方向
+            var ePhi = Math.acos(rand(1, -1));
+            var eTheta = rand(TAU);
+            var eDist = rand(11.5, 4.5);
+
+            targets.push({
+                catId: ci,
+                cx: x, cy: y, cz: z,
+                cc: col,
+                cs: sz,
+                tailF: tailF,
+                ex: Math.sin(ePhi) * Math.cos(eTheta) * eDist,
+                ey: Math.cos(ePhi) * eDist * 0.85 + 1.2,
+                ez: Math.sin(ePhi) * Math.sin(eTheta) * eDist
+            });
+        }
+    }
+
+    // 打乱分配顺序，让树炸开变成两只猫时星尘如银河交错汇聚，更加梦幻！
+    for (var k = targets.length - 1; k > 0; k--) {
+        var j = Math.floor(Math.random() * (k + 1));
+        var tmp = targets[k];
+        targets[k] = targets[j];
+        targets[j] = tmp;
+    }
+    return targets;
+}
+
+// ==================== 独创高定丁香圣诞树重构 ====================
+function buildScene() {
+    var i, t, ep;
+
+    // 1. 七层花瓣式羽衣树冠 + 内部发光星髓
+    treePoints = [];
+    var tiers = 7;
+    var canopyCount = 5200;
+    for (i = 0; i < canopyCount; i++) {
+        t = i / canopyCount;
+        var tierPos = t * tiers;
+        var tierIdx = Math.floor(tierPos);
+        var lt = tierPos - tierIdx;
+
+        var globalEnv = Math.pow(1 - t * 0.92, 0.86);
+        var skirtFlare = 0.52 + 0.56 * Math.pow(1 - lt, 0.72);
+        var lobes = 8;
+        var ang = rand(TAU);
+        var lobeWave = 1 + 0.13 * Math.cos(ang * lobes + tierIdx * 0.85);
+
+        var shell = Math.pow(Math.random(), 0.36);
+        var maxR = 7.4 * globalEnv * skirtFlare * lobeWave + 0.25;
+        var r = maxR * (0.18 + 0.82 * shell);
+
+        var droop = -0.38 * Math.pow(r / 7.5, 1.4) + 0.12 * Math.cos(ang * lobes + tierIdx * 0.85);
+        var y = -8.7 + t * 15.6 + droop + rand(0.12, -0.12);
+
+        ep = edgePos();
+        var isJewel = shell > 0.92 && Math.random() < 0.08;
+        var cPick = Math.random();
+        var col = isJewel ? (Math.random() < 0.45 ? 6 : 5)
+            : (cPick < 0.34 ? 0 : (cPick < 0.56 ? 1 : (cPick < 0.76 ? 2 : (cPick < 0.90 ? 3 : 4))));
+
+        treePoints.push({
+            x: Math.cos(ang) * r,
+            y: y,
+            z: Math.sin(ang) * r,
+            t: t,
+            c: col,
+            base: isJewel ? rand(0.95, 1.32) : rand(0.14, 0.31),
+            jewel: isJewel,
+            phase: rand(TAU),
+            sx: ep[0],
+            sy: ep[1]
+        });
+    }
+
+    for (i = 0; i < 450; i++) {
+        t = i / 450;
+        var cr = rand(0.85, 0.05) * (1 - t * 0.75);
+        var ca = rand(TAU);
+        ep = edgePos();
+        treePoints.push({
+            x: Math.cos(ca) * cr,
+            y: -8.6 + t * 15.4,
+            z: Math.sin(ca) * cr,
+            t: t,
+            c: Math.random() < 0.5 ? 1 : 2,
+            base: rand(0.42, 0.22),
+            jewel: false,
+            phase: rand(TAU),
+            sx: ep[0],
+            sy: ep[1]
+        });
+    }
+
+    // 2. 双生缠绕星河丝带
+    ribbonPoints = [];
+    var ribbonTotal = 2300;
+    var ribbonTurns = 4.35;
+    for (i = 0; i < ribbonTotal; i++) {
+        var strand = i % 2;
+        t = Math.floor(i / 2) / (ribbonTotal / 2);
+        var baseAng = t * ribbonTurns * TAU + strand * Math.PI;
+        var across = rand(1, -1);
+        var ribWidth = (0.52 * (1 - t * 0.65)) * across;
+        var rBase = (7.55 * Math.pow(1 - t, 0.84) + 0.36) + Math.sin(t * 28 + strand) * 0.12;
+        var rFinal = rBase + ribWidth * 0.32;
+        var yFinal = -8.75 + t * 15.85 + across * 0.24;
+
+        ep = edgePos();
+        var edgeHighlight = Math.abs(across) > 0.76;
+        var rCol = strand === 0
+            ? (edgeHighlight ? 5 : (Math.random() < 0.65 ? 0 : 1))
+            : (edgeHighlight ? 6 : (Math.random() < 0.65 ? 4 : 1));
+
+        ribbonPoints.push({
+            x: Math.cos(baseAng) * rFinal,
+            y: yFinal,
+            z: Math.sin(baseAng) * rFinal,
+            t: t,
+            strand: strand,
+            c: rCol,
+            base: edgeHighlight ? rand(0.36, 0.24) : rand(0.26, 0.15),
+            phase: rand(TAU),
+            sx: ep[0],
+            sy: ep[1]
+        });
+    }
+
+    // 为所有树冠与丝带粒子绑定「两只可爱猫咪」的变形目标坐标与炸开方向
+    var catTargets = generateCatTargets(treePoints.length + ribbonPoints.length);
+    var idx = 0;
+    for (i = 0; i < treePoints.length; i++, idx++) {
+        treePoints[i].cat = catTargets[idx];
+    }
+    for (i = 0; i < ribbonPoints.length; i++, idx++) {
+        ribbonPoints[i].cat = catTargets[idx];
+    }
+
+    // 3. 垂挂水晶冰棱星坠
+    pendantPoints = [];
+    for (var ti = 0; ti < tiers - 1; ti++) {
+        var tierT = (ti + 0.08) / tiers;
+        var pEnv = Math.pow(1 - tierT * 0.92, 0.86);
+        var tipR = 7.4 * pEnv * 1.08 * 1.12 + 0.22;
+        var tipY = -8.7 + tierT * 15.6 - 0.38 * Math.pow(tipR / 7.5, 1.4) + 0.12;
+        for (var lb = 0; lb < 8; lb++) {
+            var tipAng = (lb / 8) * TAU - (ti * 0.85) / 8;
+            var dropLen = rand(1.15, 0.68) * (1 - tierT * 0.45);
+            var beads = 5;
+            for (var bd = 0; bd < beads; bd++) {
+                var bf = bd / (beads - 1);
+                var isTipDrop = (bd === beads - 1);
+                pendantPoints.push({
+                    x: Math.cos(tipAng) * tipR,
+                    y: tipY - bf * dropLen,
+                    z: Math.sin(tipAng) * tipR,
+                    bf: bf,
+                    isTip: isTipDrop,
+                    c: isTipDrop ? (lb % 2 === 0 ? 5 : 6) : 1,
+                    base: isTipDrop ? 0.82 : 0.19,
+                    phase: tipAng * 2 + ti
+                });
+            }
+        }
+    }
+
+    // 4. 树底星盘水镜粒子环
+    baseRingPoints = [];
+    var ringRadii = [4.6, 7.6, 10.2];
+    for (var ri = 0; ri < ringRadii.length; ri++) {
+        var cnt = 120 + ri * 70;
+        var rad = ringRadii[ri];
+        for (i = 0; i < cnt; i++) {
+            var ra = (i / cnt) * TAU;
+            var runeCluster = (i % 12 === 0);
+            baseRingPoints.push({
+                a0: ra,
+                r: rad + rand(0.18, -0.18),
+                spd: (ri % 2 === 0 ? 0.18 : -0.14) * (1 - ri * 0.18),
+                c: runeCluster ? 6 : (ri === 1 ? 4 : 0),
+                size: runeCluster ? 0.55 : rand(0.24, 0.12),
+                ph: rand(TAU)
+            });
+        }
+    }
+
+    // 5. 树顶：3D立体水晶心核 + 双陀螺星冕环
+    crownHeartPts = [];
+    var hCount = 150;
+    for (i = 0; i < hCount; i++) {
+        var ha = (i / hCount) * TAU;
+        var hx = 16 * Math.pow(Math.sin(ha), 3) * 0.052;
+        var hy = (13 * Math.cos(ha) - 5 * Math.cos(2 * ha) - 2 * Math.cos(3 * ha) - Math.cos(4 * ha)) * 0.052;
+        var hz = Math.sin(ha * 2) * 0.12;
+        crownHeartPts.push({
+            x: hx, y: hy, z: hz,
+            c: i % 4 === 0 ? 5 : (i % 2 === 0 ? 4 : 0),
+            size: i % 6 === 0 ? 0.42 : 0.25,
+            ph: rand(TAU)
+        });
+    }
+
+    crownRingPts = [];
+    for (var crIdx = 0; crIdx < 2; crIdx++) {
+        for (i = 0; i < 64; i++) {
+            crownRingPts.push({
+                ring: crIdx,
+                a0: (i / 64) * TAU,
+                r: crIdx === 0 ? 1.55 : 1.95,
+                c: crIdx === 0 ? 5 : 6,
+                size: i % 8 === 0 ? 0.36 : 0.17
+            });
+        }
+    }
+
+    // 6. 环绕树身的微光星心挂饰
+    floatingCharmPts = [];
+    var charmCount = 6;
+    for (var ch = 0; ch < charmCount; ch++) {
+        var chY = -6.2 + (ch / (charmCount - 1)) * 10.5;
+        var chR = (7.2 * Math.pow(1 - (chY + 8.7) / 15.6, 0.82) + 1.65);
+        var chA = (ch / charmCount) * TAU;
+        for (i = 0; i < 26; i++) {
+            var ca2 = (i / 26) * TAU;
+            var lx = 16 * Math.pow(Math.sin(ca2), 3) * 0.024;
+            var ly = (13 * Math.cos(ca2) - 5 * Math.cos(2 * ca2) - 2 * Math.cos(3 * ca2) - Math.cos(4 * ca2)) * 0.024;
+            floatingCharmPts.push({
+                charmId: ch,
+                baseAng: chA,
+                orbitR: chR,
+                orbitY: chY,
+                lx: lx,
+                ly: ly,
+                c: ch % 2 === 0 ? 4 : 1,
+                ph: ch * 1.1 + i * 0.2
+            });
+        }
+    }
+
+    // 7. 双伴流光灵蝶
+    butterflies = [
+        { phase: 0, colorMain: 0, colorSub: 5, trail: [] },
+        { phase: Math.PI * 0.88, colorMain: 4, colorSub: 6, trail: [] }
+    ];
+
+    // 8. 夜空繁星
+    skyStars = [];
+    var starCount = Math.floor(Math.min(240, Math.max(120, (W * H) / 8500)));
+    for (var s = 0; s < starCount; s++) {
+        skyStars.push({
+            x: rand(W),
+            y: rand(H * 0.78),
+            r: Math.random() < 0.16 ? rand(1.85, 1.15) : rand(1.1, 0.4),
+            alpha: rand(0.8, 0.2),
+            spd: rand(3.2, 0.8),
+            ph: rand(TAU),
+            tint: Math.random() < 0.45 ? '#ead8ff' : (Math.random() < 0.5 ? '#ffeaf8' : '#fff7e6')
+        });
+    }
+
+    // 9. 幸运五瓣丁香花雨
+    lilacBlossoms = [];
+    for (var p = 0; p < 38; p++) {
+        var isLuckyFive = (p % 5 === 0);
+        lilacBlossoms.push({
+            x: rand(W),
+            y: rand(H),
+            size: rand(7.5, 4.2),
+            petals: isLuckyFive ? 5 : 4,
+            lucky: isLuckyFive,
+            vy: rand(0.85, 0.35),
+            vx: rand(0.35, -0.35),
+            sway: rand(TAU),
+            rot: rand(TAU),
+            rotSpd: rand(0.025, -0.025),
+            tilt: rand(TAU),
+            tiltSpd: rand(0.03, 0.01),
+            alpha: isLuckyFive ? rand(0.82, 0.6) : rand(0.55, 0.28)
+        });
+    }
+
+    // 10. 散景微光
+    bokeh = [];
+    for (var b = 0; b < 48; b++) {
+        bokeh.push({
+            x: rand(W),
+            y: rand(H),
+            r: rand(26, 7),
+            speed: rand(0.35, 0.08),
+            drift: rand(TAU),
+            c: b % 3 === 0 ? 4 : 0,
+            alpha: rand(0.14, 0.035)
+        });
+    }
+}
+
+function resize() {
+    W = window.innerWidth;
+    H = window.innerHeight;
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.floor(W * dpr);
+    canvas.height = Math.floor(H * dpr);
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    focal = Math.min(W * 1.52, Math.max(720, H * 1.25));
+    buildScene();
+}
+
+var camYaw = 0, camPitch = 0.08;
+
+function project(x, y, z, angle) {
+    var a = angle + camYaw;
+    var ca = Math.cos(a), sa = Math.sin(a);
+    var xr = x * ca - z * sa;
+    var zr = x * sa + z * ca;
+
+    var cp = Math.cos(camPitch), sp = Math.sin(camPitch);
+    var yp = (y - CAM_Y) * cp - zr * sp;
+    var zp = (y - CAM_Y) * sp + zr * cp;
+
+    var scale = focal / (CAM_D - zp);
+    return {
+        x: W / 2 + xr * scale,
+        y: H / 2 - yp * scale,
+        scale: scale,
+        z: zp
+    };
+}
+
+// ==================== 触发形态切换（炸开变双猫 / 汇聚回圣诞树） ====================
+var toastTimer = null;
+function showToast(msg) {
+    var el = document.getElementById('toast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add('show');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+        el.classList.remove('show');
+    }, 2600);
+}
+
+function setMode(mode, sourceLabel) {
+    if (targetMode === mode) return;
+    targetMode = mode;
+
+    var btnMorph = document.getElementById('btn-morph');
+    if (btnMorph) {
+        if (mode === 'cats') {
+            btnMorph.textContent = '🎄 变回丁香圣诞树';
+            btnMorph.classList.add('active');
+        } else {
+            btnMorph.textContent = '🐾 召唤两只小猫';
+            btnMorph.classList.remove('active');
+        }
+    }
+
+    // 触发璀璨星尘冲击波与双侧庆贺烟花
+    shockwaves.push({
+        x: W / 2,
+        y: H * 0.48,
+        r: 12,
+        maxR: Math.max(W, H) * 0.52,
+        life: 0,
+        maxLife: 1.05,
+        mode: mode
+    });
+
+    if (mode === 'cats') {
+        launchRocket(W * 0.18, H * 0.22, 'doubleHeart', 0.45);
+        launchRocket(W * 0.82, H * 0.22, 'lilacBloom', 0.45);
+        showToast(sourceLabel ? (sourceLabel + ' · 圣诞树化作两只可爱小猫 🐾') : '✨ 圣诞树绽放化作两只可爱小猫 🐾');
+    } else {
+        launchRocket(W * 0.24, H * 0.24, 'wisteria', 0.5);
+        launchRocket(W * 0.76, H * 0.24, 'wisteria', 0.5);
+        showToast(sourceLabel ? (sourceLabel + ' · 星尘重聚为丁香圣诞树 🎄') : '✨ 星尘重聚为丁香圣诞树 🎄');
+    }
+}
+
+// ==================== 丁香星夜高定烟花秀 ====================
+var fireworkCounter = 0;
+var nextLaunchTimer = 0.22;
+
+function pickAutoTarget() {
+    var zone = Math.random();
+    var tx, ty;
+    if (zone < 0.43) {
+        tx = rand(W * 0.36, W * 0.08);
+        ty = rand(H * 0.45, H * 0.12);
+    } else if (zone < 0.86) {
+        tx = rand(W * 0.92, W * 0.64);
+        ty = rand(H * 0.45, H * 0.12);
+    } else {
+        tx = rand(W * 0.64, W * 0.36);
+        ty = rand(H * 0.24, H * 0.09);
+    }
+    return [tx, ty];
+}
+
+function launchRocket(tx, ty, forcedType, startProgress) {
+    var sx = tx + rand(W * 0.07, -W * 0.07);
+    sx = Math.max(W * 0.06, Math.min(W * 0.94, sx));
+    var sy = H + 10;
+    var dur = rand(1.12, 0.80);
+    var theme = FW_THEMES[Math.floor(Math.random() * FW_THEMES.length)];
+
+    fireworkCounter++;
+    var type = forcedType;
+    if (!type) {
+        var onSide = (tx < W * 0.38 || tx > W * 0.62);
+        var mod = fireworkCounter % 6;
+        if (onSide && mod === 0) {
+            type = 'doubleHeart';
+        } else if (mod === 3) {
+            type = 'lilacBloom';
+        } else {
+            var r = Math.random();
+            type = r < 0.38 ? 'wisteria' : (r < 0.72 ? 'peony' : 'saturn');
+        }
+    }
+
+    rockets.push({
+        sx: sx, sy: sy,
+        tx: tx, ty: ty,
+        x: sx, y: sy,
+        t: startProgress ? startProgress * dur : 0,
+        dur: dur,
+        theme: theme,
+        type: type,
+        trail: [],
+        sparks: []
+    });
+}
+
+function makeFwParticle(x, y, vx, vy, colorIdx, maxLife, drag, gravity, trailLen, size, strobe) {
+    var hist = [];
+    for (var k = 0; k < trailLen; k++) hist.push(x, y);
+    return {
+        x: x, y: y,
+        vx: vx, vy: vy,
+        c: colorIdx,
+        life: 0,
+        maxLife: maxLife,
+        drag: drag,
+        gravity: gravity,
+        hist: hist,
+        trailLen: trailLen,
+        size: size,
+        strobe: strobe,
+        ph: rand(TAU)
+    };
+}
+
+function explodeRocket(rkt) {
+    var x = rkt.tx, y = rkt.ty;
+    var theme = rkt.theme;
+    var type = rkt.type;
+    var baseScale = Math.max(0.68, Math.min(1.25, Math.min(W, H) / 900));
+
+    var flashColor = FW_COLORS[type === 'doubleHeart' ? 3 : theme[0]];
+    skyFlashes.push({
+        x: x, y: y,
+        rgb: flashColor,
+        r: rand(350, 230) * baseScale,
+        life: 0,
+        maxLife: 0.8
+    });
+
+    var particles = [];
+    var i, a, ang, spd, phi, theta, cIdx;
+
+    if (type === 'doubleHeart') {
+        var tilt = rand(0.2, -0.2);
+        var ct = Math.cos(tilt), st = Math.sin(tilt);
+        for (var ring = 0; ring < 2; ring++) {
+            var cnt = ring === 0 ? 84 : 52;
+            var hScale = (ring === 0 ? rand(9.2, 7.8) : rand(5.0, 4.2)) * baseScale;
+            var colChoice = ring === 0 ? [3, 0, 7] : [5, 4, 1];
+            for (i = 0; i < cnt; i++) {
+                a = (i / cnt) * TAU;
+                var hx = 16 * Math.pow(Math.sin(a), 3);
+                var hy = -(13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a));
+                var rx = hx * ct - hy * st;
+                var ry = hx * st + hy * ct;
+                var jit = rand(1.04, 0.96);
+                particles.push(makeFwParticle(
+                    x, y, rx * hScale * jit, ry * hScale * jit,
+                    colChoice[i % 3], rand(2.1, 1.55), 0.954, 35, 9,
+                    ring === 0 ? rand(3.3, 2.3) : rand(2.6, 1.8), i % 2 === 0
+                ));
+            }
+        }
+    } else if (type === 'lilacBloom') {
+        var rot0 = rand(TAU);
+        var petalCnt = 110;
+        var bloomScale = rand(205, 165) * baseScale;
+        for (i = 0; i < petalCnt; i++) {
+            a = (i / petalCnt) * TAU;
+            var petalCurve = 0.46 + 0.54 * Math.abs(Math.cos(2.5 * a));
+            var layerScale = (i % 2 === 0 ? 1 : 0.74) * rand(1.04, 0.95);
+            spd = bloomScale * petalCurve * layerScale;
+            ang = a + rot0;
+            cIdx = i % 2 === 0 ? 0 : (i % 4 === 1 ? 1 : 3);
+            particles.push(makeFwParticle(
+                x, y, Math.cos(ang) * spd, Math.sin(ang) * spd,
+                cIdx, rand(2.15, 1.6), 0.958, 40, 10, rand(3.2, 2.2), true
+            ));
+        }
+        for (i = 0; i < 32; i++) {
+            ang = rand(TAU);
+            spd = rand(65, 15) * baseScale;
+            particles.push(makeFwParticle(
+                x, y, Math.cos(ang) * spd, Math.sin(ang) * spd,
+                5, rand(1.5, 1.0), 0.95, 30, 6, rand(2.8, 1.8), true
+            ));
+        }
+    } else if (type === 'wisteria') {
+        var wCnt = 118;
+        var wSpd = rand(195, 145) * baseScale;
+        for (i = 0; i < wCnt; i++) {
+            phi = Math.acos(rand(1, -1));
+            theta = rand(TAU);
+            spd = wSpd * (0.35 + 0.65 * Math.sin(phi)) * rand(1.08, 0.88);
+            var pick = Math.random();
+            cIdx = pick < 0.45 ? 0 : (pick < 0.72 ? 2 : (pick < 0.88 ? 1 : 5));
+            particles.push(makeFwParticle(
+                x, y, Math.cos(theta) * spd, Math.sin(theta) * spd - 14,
+                cIdx, rand(2.7, 1.9), 0.968, 74, 14, rand(3.1, 2.0), true
+            ));
+        }
+    } else if (type === 'saturn') {
+        var tiltX = rand(0.5, 0.28);
+        var rot = rand(TAU);
+        var cr = Math.cos(rot), sr = Math.sin(rot);
+        var ringSpd = rand(205, 160) * baseScale;
+        for (i = 0; i < 72; i++) {
+            ang = (i / 72) * TAU;
+            var vx0 = Math.cos(ang) * ringSpd;
+            var vy0 = Math.sin(ang) * ringSpd * tiltX;
+            particles.push(makeFwParticle(
+                x, y, vx0 * cr - vy0 * sr, vx0 * sr + vy0 * cr,
+                5, rand(2.0, 1.55), 0.96, 46, 9, rand(3.1, 2.2), i % 2 === 0
+            ));
+        }
+        var coreSpd = ringSpd * 0.58;
+        for (i = 0; i < 65; i++) {
+            phi = Math.acos(rand(1, -1));
+            theta = rand(TAU);
+            spd = coreSpd * Math.sin(phi) * rand(1.08, 0.82);
+            particles.push(makeFwParticle(
+                x, y, Math.cos(theta) * spd, Math.sin(theta) * spd,
+                i % 2 === 0 ? 0 : 2, rand(1.75, 1.25), 0.958, 44, 8, rand(2.9, 1.9), true
+            ));
+        }
+    } else {
+        var pCnt = 128;
+        var pSpd = rand(215, 155) * baseScale;
+        for (i = 0; i < pCnt; i++) {
+            phi = Math.acos(rand(1, -1));
+            theta = rand(TAU);
+            spd = pSpd * Math.sin(phi) * rand(1.06, 0.9);
+            var pk = Math.random();
+            cIdx = pk < 0.48 ? theme[0] : (pk < 0.84 ? theme[1] : theme[2]);
+            particles.push(makeFwParticle(
+                x, y, Math.cos(theta) * spd, Math.sin(theta) * spd,
+                cIdx, rand(2.15, 1.38), 0.962, 52, 9, rand(3.3, 2.0), Math.random() < 0.45
+            ));
+        }
+    }
+
+    bursts.push({ particles: particles });
+}
+
+function updateAndDrawFireworks(time, dt) {
+    nextLaunchTimer -= dt;
+    if (nextLaunchTimer <= 0 && rockets.length < 5) {
+        var tgt = pickAutoTarget();
+        launchRocket(tgt[0], tgt[1]);
+        if (Math.random() < 0.28) {
+            var mirrorX = Math.max(W * 0.08, Math.min(W * 0.92, W - tgt[0] + rand(W * 0.05, -W * 0.05)));
+            launchRocket(mirrorX, tgt[1] + rand(H * 0.05, -H * 0.05));
+        }
+        nextLaunchTimer = rand(1.35, 0.65);
+    }
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineCap = 'round';
+
+    for (var f = skyFlashes.length - 1; f >= 0; f--) {
+        var fl = skyFlashes[f];
+        fl.life += dt;
+        if (fl.life >= fl.maxLife) { skyFlashes.splice(f, 1); continue; }
+        var fk = 1 - fl.life / fl.maxLife;
+        var fAlpha = 0.15 * fk * fk;
+        var fg = ctx.createRadialGradient(fl.x, fl.y, 0, fl.x, fl.y, fl.r);
+        fg.addColorStop(0, 'rgba(' + fl.rgb[0] + ',' + fl.rgb[1] + ',' + fl.rgb[2] + ',' + fAlpha + ')');
+        fg.addColorStop(1, 'rgba(' + fl.rgb[0] + ',' + fl.rgb[1] + ',' + fl.rgb[2] + ',0)');
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = fg;
+        ctx.beginPath();
+        ctx.arc(fl.x, fl.y, fl.r, 0, TAU);
+        ctx.fill();
+    }
+
+    // 变身炸开星尘冲击波
+    for (var sw = shockwaves.length - 1; sw >= 0; sw--) {
+        var s = shockwaves[sw];
+        s.life += dt;
+        if (s.life >= s.maxLife) { shockwaves.splice(sw, 1); continue; }
+        var su = s.life / s.maxLife;
+        var easeOut = 1 - Math.pow(1 - su, 3);
+        var rad = s.r + (s.maxR - s.r) * easeOut;
+        var sAlpha = (1 - su) * (1 - su) * 0.65;
+        ctx.strokeStyle = s.mode === 'cats'
+            ? 'rgba(244, 182, 255,' + sAlpha.toFixed(3) + ')'
+            : 'rgba(205, 165, 255,' + sAlpha.toFixed(3) + ')';
+        ctx.lineWidth = 4.5 * (1 - su) + 1;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, rad, 0, TAU);
+        ctx.stroke();
+    }
+
+    for (var r = rockets.length - 1; r >= 0; r--) {
+        var rkt = rockets[r];
+        rkt.t += dt;
+        var u = Math.min(1, rkt.t / rkt.dur);
+        var ease = 1 - Math.pow(1 - u, 2.15);
+        var prevX = rkt.x, prevY = rkt.y;
+        rkt.x = rkt.sx + (rkt.tx - rkt.sx) * u + Math.sin(u * 10 + rkt.sx) * 2.0;
+        rkt.y = rkt.sy + (rkt.ty - rkt.sy) * ease;
+
+        rkt.trail.push(rkt.x, rkt.y);
+        if (rkt.trail.length > 20) rkt.trail.splice(0, 2);
+
+        if (Math.random() < 0.75) {
+            rkt.sparks.push({
+                x: prevX + rand(2, -2), y: prevY + rand(2, -2),
+                vx: rand(16, -16), vy: rand(32, 8),
+                life: 0, max: rand(0.36, 0.18)
+            });
+        }
+
+        if (rkt.trail.length >= 4) {
+            var tx0 = rkt.trail[0], ty0 = rkt.trail[1];
+            var lg = ctx.createLinearGradient(tx0, ty0, rkt.x, rkt.y);
+            lg.addColorStop(0, 'rgba(195,145,255,0)');
+            lg.addColorStop(1, 'rgba(248,235,255,0.85)');
+            ctx.globalAlpha = 1;
+            ctx.strokeStyle = lg;
+            ctx.lineWidth = 2.0;
+            ctx.beginPath();
+            ctx.moveTo(tx0, ty0);
+            for (var ti = 2; ti < rkt.trail.length; ti += 2) ctx.lineTo(rkt.trail[ti], rkt.trail[ti + 1]);
+            ctx.stroke();
+        }
+
+        for (var sp = rkt.sparks.length - 1; sp >= 0; sp--) {
+            var sk = rkt.sparks[sp];
+            sk.life += dt;
+            if (sk.life >= sk.max) { rkt.sparks.splice(sp, 1); continue; }
+            sk.x += sk.vx * dt;
+            sk.y += sk.vy * dt;
+            ctx.globalAlpha = (1 - sk.life / sk.max) * 0.7;
+            ctx.drawImage(fwSprites[0], sk.x - 4, sk.y - 4, 8, 8);
+        }
+
+        ctx.globalAlpha = 0.95;
+        ctx.drawImage(fwSprites[4], rkt.x - 9, rkt.y - 9, 18, 18);
+
+        if (u >= 1) {
+            explodeRocket(rkt);
+            rockets.splice(r, 1);
+        }
+    }
+
+    var dragStep = dt * 60;
+    for (var b = bursts.length - 1; b >= 0; b--) {
+        var pts = bursts[b].particles;
+        for (var i = pts.length - 1; i >= 0; i--) {
+            var p = pts[i];
+            p.life += dt;
+            if (p.life >= p.maxLife) { pts.splice(i, 1); continue; }
+
+            var dFactor = Math.pow(p.drag, dragStep);
+            p.vx *= dFactor;
+            p.vy = p.vy * dFactor + p.gravity * dt;
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+
+            var h = p.hist;
+            h.push(p.x, p.y);
+            if (h.length > p.trailLen * 2) h.splice(0, 2);
+
+            var prog = p.life / p.maxLife;
+            var fade = 1 - Math.pow(prog, 1.65);
+            var twinkle = 1;
+            if (p.strobe && prog > 0.42) {
+                twinkle = 0.22 + 0.78 * (Math.sin(time * 38 + p.ph) > 0 ? 1 : 0.12);
+            }
+
+            var rgb = FW_COLORS[p.c];
+            var hx0 = h[0], hy0 = h[1];
+            var tGrad = ctx.createLinearGradient(hx0, hy0, p.x, p.y);
+            tGrad.addColorStop(0, 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',0)');
+            tGrad.addColorStop(0.65, 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',' + (0.44 * fade).toFixed(3) + ')');
+            tGrad.addColorStop(1, 'rgba(252,248,255,' + (0.92 * fade * twinkle).toFixed(3) + ')');
+
+            ctx.globalAlpha = 1;
+            ctx.strokeStyle = tGrad;
+            ctx.lineWidth = p.size * (0.45 + 0.55 * fade);
+            ctx.beginPath();
+            ctx.moveTo(hx0, hy0);
+            for (var k = 2; k < h.length; k += 2) ctx.lineTo(h[k], h[k + 1]);
+            ctx.stroke();
+
+            var headSize = p.size * 5.2 * (0.55 + 0.45 * fade) * (0.8 + 0.2 * twinkle);
+            ctx.globalAlpha = Math.min(1, fade * twinkle * 0.95);
+            ctx.drawImage(fwSprites[p.c], p.x - headSize / 2, p.y - headSize / 2, headSize, headSize);
+        }
+        if (pts.length === 0) bursts.splice(b, 1);
+    }
+
+    ctx.restore();
+}
+
+// ==================== 丁香星云夜空与水镜底座 ====================
+function drawBackground(time, dt) {
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+
+    var sky = ctx.createLinearGradient(0, 0, 0, H);
+    sky.addColorStop(0, '#04020a');
+    sky.addColorStop(0.42, '#0a051a');
+    sky.addColorStop(0.76, '#160b2c');
+    sky.addColorStop(1, '#0d051c');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (var n = 0; n < 2; n++) {
+        var nx = W * (0.38 + n * 0.24 + 0.08 * Math.sin(time * 0.18 + n * 2));
+        var ny = H * (0.28 + n * 0.12 + 0.04 * Math.cos(time * 0.22 + n));
+        var nr = Math.max(W, H) * 0.46;
+        var ng = ctx.createRadialGradient(nx, ny, 0, nx, ny, nr);
+        if (n === 0) {
+            ng.addColorStop(0, 'rgba(92, 42, 155, 0.16)');
+            ng.addColorStop(0.5, 'rgba(54, 22, 98, 0.07)');
+        } else {
+            ng.addColorStop(0, 'rgba(135, 58, 165, 0.13)');
+            ng.addColorStop(0.5, 'rgba(68, 24, 108, 0.06)');
+        }
+        ng.addColorStop(1, 'rgba(10, 4, 20, 0)');
+        ctx.fillStyle = ng;
+        ctx.fillRect(0, 0, W, H);
+    }
+
+    var aura = ctx.createRadialGradient(W / 2, H * 0.47, 0, W / 2, H * 0.47, Math.max(W, H) * 0.50);
+    aura.addColorStop(0, 'rgba(84, 36, 138, 0.34)');
+    aura.addColorStop(0.55, 'rgba(38, 14, 72, 0.15)');
+    aura.addColorStop(1, 'rgba(8, 3, 18, 0)');
+    ctx.fillStyle = aura;
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+
+    ctx.globalCompositeOperation = 'source-over';
+    for (var s = 0; s < skyStars.length; s++) {
+        var st = skyStars[s];
+        var tw = 0.42 + 0.58 * Math.sin(time * st.spd + st.ph);
+        ctx.globalAlpha = st.alpha * tw;
+        ctx.fillStyle = st.tint;
+        ctx.beginPath();
+        ctx.arc(st.x, st.y, st.r, 0, TAU);
+        ctx.fill();
+    }
+
+    ctx.globalCompositeOperation = 'lighter';
+    for (var i = 0; i < bokeh.length; i++) {
+        var f = bokeh[i];
+        f.y -= f.speed * dt * 60;
+        f.x += Math.sin(f.drift + f.y * 0.008) * 0.35;
+        if (f.y < -f.r) { f.y = H + f.r; f.x = rand(W); }
+        var sz = f.r * 2;
+        ctx.globalAlpha = f.alpha * (0.7 + 0.3 * Math.sin(time * 1.3 + f.drift));
+        ctx.drawImage(sprites[f.c], f.x - sz / 2, f.y - sz / 2, sz, sz);
+    }
+}
+
+function drawStarlightMirrorBase(time, angle, intro) {
+    var baseY = -9.15 + morph * 2.55; // 变猫时水镜微升承托两只小猫的小爪子
+    var baseCenter = project(0, baseY, 0, 0);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    ctx.save();
+    ctx.translate(baseCenter.x, baseCenter.y + 4);
+    ctx.scale(1, 0.21);
+    var pulse = 1 + 0.10 * Math.sin(time * 1.5);
+    var R = focal * (0.46 + morph * 0.08) * pulse * intro;
+    var g = ctx.createRadialGradient(0, 0, 0, 0, 0, Math.max(1, R));
+    g.addColorStop(0, 'rgba(195, 140, 255, 0.36)');
+    g.addColorStop(0.42, 'rgba(145, 78, 235, 0.15)');
+    g.addColorStop(0.75, 'rgba(215, 130, 220, 0.05)');
+    g.addColorStop(1, 'rgba(90, 30, 160, 0)');
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, R, 0, TAU);
+    ctx.fill();
+
+    for (var w = 0; w < 3; w++) {
+        var wp = ((time * 0.32 + w / 3) % 1);
+        var wr = focal * (0.08 + wp * 0.34) * intro;
+        ctx.strokeStyle = 'rgba(216, 180, 255,' + ((1 - wp) * 0.28 * intro).toFixed(3) + ')';
+        ctx.lineWidth = 2.2 * (1 - wp * 0.6);
+        ctx.beginPath();
+        ctx.arc(0, 0, wr, 0, TAU);
+        ctx.stroke();
+    }
+    ctx.restore();
+
+    for (var i = 0; i < baseRingPoints.length; i++) {
+        var bp = baseRingPoints[i];
+        var ba = bp.a0 + time * bp.spd;
+        var pr = bp.r * intro * (1 + morph * 0.12);
+        var p = project(Math.cos(ba) * pr, baseY, Math.sin(ba) * pr, angle * 0.2);
+        var tw = 0.5 + 0.5 * Math.sin(time * 3.2 + bp.ph);
+        var sz = bp.size * p.scale * (0.75 + 0.45 * tw);
+        ctx.globalAlpha = (0.28 + 0.48 * tw) * intro * (1 - morph * 0.35);
+        ctx.drawImage(sprites[bp.c], p.x - sz / 2, p.y - sz / 2, sz, sz);
+    }
+
+    ctx.restore();
+}
+
+// ==================== 绘制圣诞树 <-> 炸开变形两只小猫 ====================
+function drawCrossFlare(x, y, radius, alpha, rot) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.globalAlpha = alpha;
+    var g1 = ctx.createLinearGradient(-radius, 0, radius, 0);
+    g1.addColorStop(0, 'rgba(255,255,255,0)');
+    g1.addColorStop(0.5, 'rgba(250,240,255,0.95)');
+    g1.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.strokeStyle = g1;
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(-radius, 0);
+    ctx.lineTo(radius, 0);
+    ctx.stroke();
+
+    var g2 = ctx.createLinearGradient(0, -radius, 0, radius);
+    g2.addColorStop(0, 'rgba(255,255,255,0)');
+    g2.addColorStop(0.5, 'rgba(250,240,255,0.95)');
+    g2.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.strokeStyle = g2;
+    ctx.beginPath();
+    ctx.moveTo(0, -radius);
+    ctx.lineTo(0, radius);
+    ctx.stroke();
+    ctx.restore();
+}
+
+function drawTreeAndCats(time, angle, intro) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    var breathe = 1 + 0.045 * Math.sin(time * 1.05);
+    var pulse = 0.92 + 0.08 * Math.pow(Math.max(0, Math.sin(time * 1.7)), 4);
+
+    // 丝滑缓动变形系数 + 中途绚烂炸开与漩涡系数
+    var mEase = morph * morph * (3 - 2 * morph);
+    var explodeAmp = Math.sin(morph * Math.PI); // 0 -> 1(峰值炸开) -> 0(完美落位)
+    var explodeCurve = Math.pow(explodeAmp, 0.85);
+    var swirlAngle = explodeAmp * 1.35;
+    var cosS = Math.cos(swirlAngle), sinS = Math.sin(swirlAngle);
+
+    // 树自转角度，在变形为猫咪时逐渐回正面向观众，保留轻柔微摆
+    var treeCa = Math.cos(angle), treeSa = Math.sin(angle);
+    var catSway = Math.sin(time * 0.9) * 0.06;
+
+    var i, pt, cat, tx, ty, tz, rx, ry, rz, bx, by, bz, wx, wy, wz, p, cx, cy, depth, twinkle, size, colIdx;
+
+    // 1. 树冠粒子 <-> 两只可爱猫咪粒子
+    for (i = 0; i < treePoints.length; i++) {
+        pt = treePoints[i];
+        cat = pt.cat;
+
+        // 树形态世界坐标（含树自转）
+        tx = (pt.x * breathe) * treeCa - (pt.z * breathe) * treeSa;
+        tz = (pt.x * breathe) * treeSa + (pt.z * breathe) * treeCa;
+        ty = pt.y;
+
+        if (mEase < 0.001) {
+            wx = tx; wy = ty; wz = tz;
+            colIdx = pt.c;
+        } else {
+            // 猫咪形态世界坐标（含尾巴轻摇 + 微微呼吸）
+            var catBob = Math.sin(time * 1.8 + cat.catId * 1.4) * 0.14;
+            var tailWagX = cat.tailF > 0 ? Math.sin(time * 2.6 + cat.catId * 2 + cat.tailF * 3.0) * cat.tailF * 0.42 : 0;
+            var tailWagY = cat.tailF > 0 ? Math.cos(time * 2.6 + cat.catId * 2 + cat.tailF * 2.5) * cat.tailF * 0.22 : 0;
+            rx = cat.cx + tailWagX;
+            ry = cat.cy + catBob + tailWagY;
+            rz = cat.cz;
+
+            // 插值 + 绚烂星尘炸开漩涡
+            bx = tx + (rx - tx) * mEase;
+            by = ty + (ry - ty) * mEase;
+            bz = tz + (rz - tz) * mEase;
+
+            if (explodeCurve > 0.001) {
+                var exRot = cat.ex * cosS - cat.ez * sinS;
+                var ezRot = cat.ex * sinS + cat.ez * cosS;
+                wx = bx + exRot * explodeCurve;
+                wy = by + cat.ey * explodeCurve;
+                wz = bz + ezRot * explodeCurve;
+            } else {
+                wx = bx; wy = by; wz = bz;
+            }
+            colIdx = mEase > 0.5 ? cat.cc : pt.c;
+        }
+
+        p = project(wx, wy, wz, mEase > 0.001 ? catSway * mEase : 0);
+        if (intro < 0.999) {
+            var px = W / 2 + (p.x - W / 2) * intro;
+            var py = H / 2 + (p.y - H / 2) * intro;
+            cx = pt.sx + (px - pt.sx) * intro;
+            cy = pt.sy + (py - pt.sy) * intro;
+            var drift = (1 - intro) * 6;
+            cx += Math.sin(time * 2.4 + pt.phase) * drift;
+            cy += Math.cos(time * 2.0 + pt.phase) * drift;
+        } else {
+            cx = p.x; cy = p.y;
+        }
+
+        depth = Math.max(0, Math.min(1, (p.z + 8.5) / 16));
+        twinkle = 0.5 + 0.5 * Math.sin(time * 3.8 + pt.phase);
+        var tierShimmer = 0.5 + 0.5 * Math.sin(time * 2.8 - pt.t * 20);
+        var spark = Math.pow(Math.max(0, Math.sin(time * 2.1 + pt.phase * 2)), 14);
+        var glow = (0.38 + 0.32 * twinkle + 0.34 * tierShimmer * tierShimmer + 0.6 * spark + explodeCurve * 0.45) * pulse;
+        var baseSz = pt.base * (1 - mEase) + cat.cs * mEase;
+        size = Math.max(1.1, baseSz * p.scale * (0.82 + 0.36 * twinkle + 0.42 * spark + explodeCurve * 0.35));
+
+        ctx.globalAlpha = Math.min(1, glow * (0.38 + 0.62 * depth) * (0.35 + 0.65 * intro));
+        ctx.drawImage(sprites[colIdx], cx - size / 2, cy - size / 2, size, size);
+
+        if (pt.jewel && mEase < 0.25 && intro > 0.85 && spark > 0.52 && depth > 0.45) {
+            drawCrossFlare(cx, cy, size * 0.85, (spark - 0.5) * 1.4 * intro * (1 - mEase * 4), time * 0.4 + pt.phase);
+        }
+    }
+
+    // 2. 双生缠绕星河丝带 <-> 也一起璀璨炸开参与组成两只小猫
+    for (i = 0; i < ribbonPoints.length; i++) {
+        pt = ribbonPoints[i];
+        cat = pt.cat;
+
+        tx = (pt.x * breathe) * treeCa - (pt.z * breathe) * treeSa;
+        tz = (pt.x * breathe) * treeSa + (pt.z * breathe) * treeCa;
+        ty = pt.y;
+
+        if (mEase < 0.001) {
+            wx = tx; wy = ty; wz = tz;
+            colIdx = pt.c;
+        } else {
+            var cBob = Math.sin(time * 1.8 + cat.catId * 1.4) * 0.14;
+            var tWagX = cat.tailF > 0 ? Math.sin(time * 2.6 + cat.catId * 2 + cat.tailF * 3.0) * cat.tailF * 0.42 : 0;
+            var tWagY = cat.tailF > 0 ? Math.cos(time * 2.6 + cat.catId * 2 + cat.tailF * 2.5) * cat.tailF * 0.22 : 0;
+            bx = tx + (cat.cx + tWagX - tx) * mEase;
+            by = ty + (cat.cy + cBob + tWagY - ty) * mEase;
+            bz = tz + (cat.cz - tz) * mEase;
+
+            if (explodeCurve > 0.001) {
+                wx = bx + (cat.ex * cosS - cat.ez * sinS) * explodeCurve;
+                wy = by + cat.ey * explodeCurve;
+                wz = bz + (cat.ex * sinS + cat.ez * cosS) * explodeCurve;
+            } else {
+                wx = bx; wy = by; wz = bz;
+            }
+            colIdx = mEase > 0.5 ? cat.cc : pt.c;
+        }
+
+        p = project(wx, wy, wz, mEase > 0.001 ? catSway * mEase : 0);
+        cx = intro < 0.999 ? (pt.sx + (p.x - pt.sx) * intro) : p.x;
+        cy = intro < 0.999 ? (pt.sy + (p.y - pt.sy) * intro) : p.y;
+
+        depth = Math.max(0, Math.min(1, (p.z + 8.5) / 16));
+        var flowWave = 0.5 + 0.5 * Math.sin(pt.t * 18 - time * 3.6 + pt.strand * Math.PI);
+        var chaser = Math.pow(flowWave, 4);
+        var rBase = pt.base * (1 - mEase) + cat.cs * mEase;
+        size = Math.max(1.2, rBase * p.scale * (0.85 + 0.52 * chaser + explodeCurve * 0.35));
+        var alpha = (0.40 + 0.60 * chaser + explodeCurve * 0.3) * (0.38 + 0.62 * depth) * intro;
+        ctx.globalAlpha = Math.min(1, alpha);
+        ctx.drawImage(sprites[colIdx], cx - size / 2, cy - size / 2, size, size);
+    }
+
+    // 3. 垂挂水晶冰棱泪滴（树形态时璀璨展示，变猫时轻柔隐去）
+    var treeOnlyAlpha = Math.max(0, 1 - mEase * 1.9);
+    if (intro > 0.35 && treeOnlyAlpha > 0.01) {
+        var pFade = Math.min(1, (intro - 0.35) / 0.65) * treeOnlyAlpha;
+        for (i = 0; i < pendantPoints.length; i++) {
+            pt = pendantPoints[i];
+            var swayX = Math.sin(time * 2.1 + pt.phase) * 0.12 * pt.bf;
+            var swayZ = Math.cos(time * 1.8 + pt.phase) * 0.12 * pt.bf;
+            p = project(pt.x * breathe + swayX, pt.y, pt.z * breathe + swayZ, angle);
+            depth = Math.max(0, Math.min(1, (p.z + 8.5) / 16));
+            twinkle = 0.55 + 0.45 * Math.sin(time * 4.5 + pt.phase + pt.bf * 3);
+            size = pt.base * p.scale * (0.8 + 0.35 * twinkle);
+            ctx.globalAlpha = Math.min(1, (0.45 + 0.55 * twinkle) * (0.4 + 0.6 * depth) * pFade);
+            ctx.drawImage(sprites[pt.c], p.x - size / 2, p.y - size / 2, size, size);
+        }
+    }
+
+    ctx.restore();
+}
+
+// ==================== 两只可爱小猫的精致灵动五官（眨眼、粉鼻、ω嘴、胡须、金铃铛） ====================
+function drawCuteCatFaces(time) {
+    if (morph < 0.62) return;
+    var faceAlpha = Math.min(1, (morph - 0.62) / 0.34);
+    faceAlpha = faceAlpha * faceAlpha * (3 - 2 * faceAlpha);
+    var catSway = Math.sin(time * 0.9) * 0.06 * morph;
+
+    ctx.save();
+    for (var ci = 0; ci < 2; ci++) {
+        var spec = CAT_SPECS[ci];
+        var catBob = Math.sin(time * 1.8 + ci * 1.4) * 0.14;
+        var hx = spec.headX, hy = spec.headY + catBob;
+        var hp = project(hx, hy, 1.55, catSway);
+        var sc = hp.scale;
+
+        ctx.save();
+        ctx.translate(hp.x, hp.y);
+        ctx.rotate(-spec.tilt); // Canvas Y轴向下，与3D旋转方向对应
+        ctx.globalAlpha = faceAlpha;
+
+        // 1. 灵动眨眼动画（两只猫错开时间自然眨眼，偶尔弯成开心月牙眼！）
+        var blinkCycle = (time + ci * 1.9) % 4.4;
+        var blinkClose = 0;
+        if (blinkCycle > 4.15) {
+            blinkClose = Math.sin(((blinkCycle - 4.15) / 0.25) * Math.PI);
+        }
+
+        var eyeOffsetX = spec.headRx * 0.39 * sc;
+        var eyeOffsetY = -spec.headRy * 0.04 * sc;
+        var eyeR = spec.headRx * 0.195 * sc;
+
+        for (var side = -1; side <= 1; side += 2) {
+            var ex = side * eyeOffsetX;
+            var ey = eyeOffsetY;
+
+            // 腮红柔光
+            var blushG = ctx.createRadialGradient(ex + side * eyeR * 0.55, ey + eyeR * 1.15, 0, ex + side * eyeR * 0.55, ey + eyeR * 1.15, eyeR * 1.35);
+            blushG.addColorStop(0, 'rgba(255, 145, 215, 0.42)');
+            blushG.addColorStop(1, 'rgba(255, 145, 215, 0)');
+            ctx.fillStyle = blushG;
+            ctx.beginPath();
+            ctx.arc(ex + side * eyeR * 0.55, ey + eyeR * 1.15, eyeR * 1.35, 0, TAU);
+            ctx.fill();
+
+            if (blinkClose > 0.72) {
+                // 眨眼弯弯月牙笑眼 ^_^
+                ctx.strokeStyle = '#fff5ff';
+                ctx.shadowColor = 'rgba(215, 155, 255, 0.95)';
+                ctx.shadowBlur = 10;
+                ctx.lineWidth = Math.max(2, eyeR * 0.24);
+                ctx.lineCap = 'round';
+                ctx.beginPath();
+                ctx.arc(ex, ey + eyeR * 0.25, eyeR * 0.82, Math.PI * 1.18, Math.PI * 1.82);
+                ctx.stroke();
+            } else {
+                var openH = Math.max(0.16, 1 - blinkClose * 0.88);
+                ctx.save();
+                ctx.translate(ex, ey);
+                ctx.scale(1, openH);
+
+                // 深邃璀璨宝石猫眼底色
+                var irisG = ctx.createRadialGradient(0, eyeR * 0.18, eyeR * 0.1, 0, 0, eyeR);
+                if (ci === 0) {
+                    irisG.addColorStop(0, '#c89bff');
+                    irisG.addColorStop(0.55, '#6a2fb8');
+                    irisG.addColorStop(1, '#1c0938');
+                } else {
+                    irisG.addColorStop(0, '#ffd89e');
+                    irisG.addColorStop(0.55, '#b868e8');
+                    irisG.addColorStop(1, '#220b3d');
+                }
+                ctx.fillStyle = irisG;
+                ctx.shadowColor = 'rgba(225, 185, 255, 0.85)';
+                ctx.shadowBlur = 12;
+                ctx.beginPath();
+                ctx.arc(0, 0, eyeR, 0, TAU);
+                ctx.fill();
+
+                // 亮晶晶大高光 + 小星光点（灵魂所在！）
+                ctx.shadowBlur = 0;
+                ctx.fillStyle = '#ffffff';
+                ctx.beginPath();
+                ctx.arc(-eyeR * 0.28, -eyeR * 0.28, eyeR * 0.34, 0, TAU);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.arc(eyeR * 0.30, eyeR * 0.24, eyeR * 0.15, 0, TAU);
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        // 2. 粉嫩小三角鼻头
+        var noseY = spec.headRy * 0.18 * sc;
+        var noseW = spec.headRx * 0.11 * sc;
+        ctx.fillStyle = '#ff9ed2';
+        ctx.shadowColor = 'rgba(255, 150, 215, 0.9)';
+        ctx.shadowBlur = 8;
+        ctx.beginPath();
+        ctx.moveTo(-noseW, noseY - noseW * 0.45);
+        ctx.lineTo(noseW, noseY - noseW * 0.45);
+        ctx.lineTo(0, noseY + noseW * 0.65);
+        ctx.closePath();
+        ctx.fill();
+
+        // 3. 超萌 ω 小猫嘴 (:3)
+        var mouthR = spec.headRx * 0.135 * sc;
+        var mouthY = noseY + noseW * 0.62;
+        ctx.strokeStyle = '#fff0fb';
+        ctx.shadowColor = 'rgba(230, 175, 255, 0.9)';
+        ctx.shadowBlur = 8;
+        ctx.lineWidth = Math.max(1.6, sc * 0.065);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(-mouthR, mouthY, mouthR, 0.08 * Math.PI, 0.92 * Math.PI);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(mouthR, mouthY, mouthR, 0.08 * Math.PI, 0.92 * Math.PI);
+        ctx.stroke();
+
+        // 4. 纤细发光小胡须（左右各三根）
+        ctx.strokeStyle = 'rgba(244, 226, 255, 0.78)';
+        ctx.lineWidth = Math.max(1.1, sc * 0.04);
+        ctx.shadowBlur = 6;
+        for (var ws = -1; ws <= 1; ws += 2) {
+            for (var wi = -1; wi <= 1; wi++) {
+                ctx.beginPath();
+                ctx.moveTo(ws * spec.headRx * 0.56 * sc, noseY + wi * sc * 0.24);
+                ctx.quadraticCurveTo(
+                    ws * spec.headRx * 0.92 * sc, noseY + wi * sc * 0.34 - sc * 0.08,
+                    ws * spec.headRx * 1.24 * sc, noseY + wi * sc * 0.52
+                );
+                ctx.stroke();
+            }
+        }
+
+        // 5. 右猫耳畔的幸运五瓣丁香发饰 + 两只小猫颈间的星芒小金铃铛
+        if (ci === 1) {
+            drawSingleLilacFlower(
+                spec.headRx * 0.45 * sc,
+                -spec.headRy * 0.86 * sc,
+                sc * 0.44, 5, time * 0.5, 0, faceAlpha * 0.95, true
+            );
+        }
+
+        var bellY = spec.headRy * 0.98 * sc;
+        var bellR = sc * 0.24;
+        var bellG = ctx.createRadialGradient(-bellR * 0.3, bellY - bellR * 0.3, 0, 0, bellY, bellR);
+        bellG.addColorStop(0, '#fff9df');
+        bellG.addColorStop(0.55, '#ffd884');
+        bellG.addColorStop(1, '#d99538');
+        ctx.fillStyle = bellG;
+        ctx.shadowColor = 'rgba(255, 220, 140, 0.95)';
+        ctx.shadowBlur = 12;
+        ctx.beginPath();
+        ctx.arc(0, bellY, bellR, 0, TAU);
+        ctx.fill();
+
+        ctx.restore();
+    }
+
+    // 两只小猫中间上方漂浮一颗柔和呼吸的小星心，甜度刚刚好
+    var midP = project(0, 3.8 + Math.sin(time * 2.2) * 0.25, 0.6, catSway);
+    var hb = 1 + 0.12 * Math.pow(Math.max(0, Math.sin(time * 2.6)), 4);
+    ctx.save();
+    ctx.translate(midP.x, midP.y);
+    ctx.scale((midP.scale * 0.045) * hb, (midP.scale * 0.045) * hb);
+    ctx.globalAlpha = faceAlpha * 0.85;
+    var hg = ctx.createLinearGradient(0, -14, 0, 14);
+    hg.addColorStop(0, '#fff2ff');
+    hg.addColorStop(0.5, '#e8a8ff');
+    hg.addColorStop(1, '#f478d8');
+    ctx.fillStyle = hg;
+    ctx.shadowColor = 'rgba(235, 150, 255, 0.95)';
+    ctx.shadowBlur = 18;
+    ctx.beginPath();
+    for (var hi = 0; hi <= 40; hi++) {
+        var ht = (hi / 40) * TAU;
+        var hxx = 16 * Math.pow(Math.sin(ht), 3);
+        var hyy = -(13 * Math.cos(ht) - 5 * Math.cos(2 * ht) - 2 * Math.cos(3 * ht) - Math.cos(4 * ht));
+        if (hi === 0) ctx.moveTo(hxx, hyy); else ctx.lineTo(hxx, hyy);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    ctx.restore();
+}
+
+// ==================== 浪漫元素：悬浮微光星心 + 双伴流光灵蝶 ====================
+function drawRomanticOrbits(time, dt, angle, intro) {
+    if (intro < 0.3) return;
+    var fade = Math.min(1, (intro - 0.3) / 0.7);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    var charmFade = fade * Math.max(0, 1 - morph * 1.4);
+    if (charmFade > 0.01) {
+        var charmSpin = time * 1.4;
+        var cs = Math.cos(charmSpin), ss = Math.sin(charmSpin);
+        for (var i = 0; i < floatingCharmPts.length; i++) {
+            var fc = floatingCharmPts[i];
+            var orbitA = fc.baseAng - time * 0.22;
+            var bobY = fc.orbitY + Math.sin(time * 1.8 + fc.charmId) * 0.38;
+            var centerX = Math.cos(orbitA) * fc.orbitR;
+            var centerZ = Math.sin(orbitA) * fc.orbitR;
+            var wx = centerX + fc.lx * cs;
+            var wz = centerZ + fc.lx * ss;
+            var wy = bobY + fc.ly;
+
+            var p = project(wx, wy, wz, angle * 0.35);
+            var tw = 0.55 + 0.45 * Math.sin(time * 3.6 + fc.ph);
+            var sz = 0.22 * p.scale * (0.8 + 0.4 * tw);
+            ctx.globalAlpha = 0.62 * tw * charmFade;
+            ctx.drawImage(sprites[fc.c], p.x - sz / 2, p.y - sz / 2, sz, sz);
+        }
+    }
+
+    // 双伴流光灵蝶：圣诞树时盘旋飞升，变双猫时轻盈在两只小猫头顶嬉戏！
+    for (var b = 0; b < butterflies.length; b++) {
+        var bf = butterflies[b];
+        var cyc = (time * 0.13 + b * 0.04) % 1;
+        var heightWave = 0.5 - 0.5 * Math.cos(cyc * TAU);
+        var treeBy = -7.2 + heightWave * 13.5 + Math.sin(time * 2.8 + bf.phase) * 0.35;
+        var treeRAtY = 7.2 * Math.pow(Math.max(0.08, 1 - (treeBy + 8.7) / 16.5), 0.8) + 1.55;
+        var bAng = time * 0.85 + bf.phase + Math.sin(time * 1.6 + b) * 0.22;
+
+        var catBy = 4.6 + Math.sin(time * 1.9 + bf.phase) * 1.3;
+        var catBx = Math.cos(time * 0.75 + bf.phase) * 6.4;
+        var catBz = Math.sin(time * 0.75 + bf.phase) * 2.6;
+
+        var bx = Math.cos(bAng) * treeRAtY * (1 - morph) + catBx * morph;
+        var by = treeBy * (1 - morph) + catBy * morph;
+        var bz = Math.sin(bAng) * treeRAtY * (1 - morph) + catBz * morph;
+        var bp = project(bx, by, bz, 0);
+
+        if (Math.random() < 0.85) {
+            bf.trail.push({
+                x: bx + rand(0.12, -0.12), y: by + rand(0.12, -0.12), z: bz + rand(0.12, -0.12),
+                vy: rand(-0.15, -0.45), life: 0, max: rand(1.1, 0.55),
+                c: Math.random() < 0.6 ? bf.colorMain : bf.colorSub
+            });
+        }
+
+        for (var tr = bf.trail.length - 1; tr >= 0; tr--) {
+            var tp = bf.trail[tr];
+            tp.life += dt;
+            if (tp.life >= tp.max) { bf.trail.splice(tr, 1); continue; }
+            tp.y += tp.vy * dt;
+            var projT = project(tp.x, tp.y, tp.z, 0);
+            var tk = 1 - tp.life / tp.max;
+            var tSz = 0.26 * projT.scale * tk;
+            ctx.globalAlpha = tk * 0.72 * fade;
+            ctx.drawImage(sprites[tp.c], projT.x - tSz / 2, projT.y - tSz / 2, tSz, tSz);
+        }
+
+        var flap = Math.sin(time * 15 + bf.phase);
+        var wingSpan = 0.015 * focal * (bp.scale / 30);
+        ctx.save();
+        ctx.translate(bp.x, bp.y);
+        ctx.rotate(Math.sin(time * 1.8 + b) * 0.25 - 0.2);
+        ctx.globalAlpha = 0.92 * fade;
+
+        var wingW = wingSpan * (0.45 + 0.55 * Math.abs(flap));
+        var mainRgb = PALETTE[bf.colorMain];
+        ctx.fillStyle = 'rgba(' + mainRgb[0] + ',' + mainRgb[1] + ',' + mainRgb[2] + ',0.85)';
+        ctx.shadowColor = 'rgba(' + mainRgb[0] + ',' + mainRgb[1] + ',' + mainRgb[2] + ',1)';
+        ctx.shadowBlur = 16;
+
+        for (var side = -1; side <= 1; side += 2) {
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.bezierCurveTo(side * wingW * 1.25, -wingSpan * 0.95, side * wingW * 1.45, wingSpan * 0.15, 0, wingSpan * 0.18);
+            ctx.fill();
+
+            ctx.beginPath();
+            ctx.moveTo(0, wingSpan * 0.1);
+            ctx.bezierCurveTo(side * wingW * 0.95, wingSpan * 0.25, side * wingW * 0.8, wingSpan * 0.95, 0, wingSpan * 0.55);
+            ctx.fill();
+        }
+        ctx.restore();
+
+        var coreSz = wingSpan * 2.2;
+        ctx.globalAlpha = fade;
+        ctx.drawImage(sprites[5], bp.x - coreSz / 2, bp.y - coreSz / 2, coreSz, coreSz);
+    }
+
+    ctx.restore();
+}
+
+// ==================== 树顶：双陀螺星冕 + 3D立体水晶心星冠 ====================
+function drawCrownTopper(time, angle, intro) {
+    var vis = Math.max(0, 1 - morph * 1.65);
+    if (vis < 0.01) return;
+
+    var centerY = 7.65 + morph * 3.2;
+    var p = project(0, centerY, 0, angle);
+    var pulse = 1 + 0.10 * Math.sin(time * 2.8);
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.scale(pulse * intro * vis, pulse * intro * vis);
+
+    var R = focal * 0.22;
+    var g = ctx.createRadialGradient(0, 0, 0, 0, 0, R);
+    g.addColorStop(0, 'rgba(252, 246, 255, 0.96)');
+    g.addColorStop(0.14, 'rgba(212, 168, 255, 0.72)');
+    g.addColorStop(0.42, 'rgba(150, 82, 240, 0.22)');
+    g.addColorStop(1, 'rgba(95, 35, 180, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, R, 0, TAU);
+    ctx.fill();
+
+    var rayLen = focal * 0.25;
+    for (var i = 0; i < 8; i++) {
+        ctx.save();
+        ctx.rotate(i * Math.PI / 4 + time * 0.28);
+        var len = rayLen * (i % 2 === 0 ? 1 : 0.54);
+        var lg = ctx.createLinearGradient(0, 0, len, 0);
+        lg.addColorStop(0, 'rgba(250, 242, 255, 0.92)');
+        lg.addColorStop(0.45, 'rgba(210, 160, 255, 0.35)');
+        lg.addColorStop(1, 'rgba(160, 95, 250, 0)');
+        ctx.fillStyle = lg;
+        ctx.beginPath();
+        ctx.moveTo(0, -2.8);
+        ctx.lineTo(len, 0);
+        ctx.lineTo(0, 2.8);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+    }
+    ctx.restore();
+
+    for (var r = 0; r < crownRingPts.length; r++) {
+        var cr = crownRingPts[r];
+        var ra = cr.a0 + time * (cr.ring === 0 ? 1.15 : -0.9);
+        var tiltA = cr.ring === 0 ? 0.62 : -0.58;
+        var spinB = time * (cr.ring === 0 ? 0.45 : -0.38);
+
+        var x0 = Math.cos(ra) * cr.r * intro;
+        var z0 = Math.sin(ra) * cr.r * intro;
+        var y1 = z0 * Math.sin(tiltA);
+        var z1 = z0 * Math.cos(tiltA);
+        var x2 = x0 * Math.cos(spinB) - z1 * Math.sin(spinB);
+        var z2 = x0 * Math.sin(spinB) + z1 * Math.cos(spinB);
+
+        var pr = project(x2, centerY + y1, z2, 0);
+        var sz = cr.size * pr.scale;
+        ctx.globalAlpha = 0.78 * intro * vis;
+        ctx.drawImage(sprites[cr.c], pr.x - sz / 2, pr.y - sz / 2, sz, sz);
+    }
+
+    var hBeat = (1 + 0.09 * Math.pow(Math.max(0, Math.sin(time * 2.4)), 4)) * intro;
+    var hSpin = time * 0.95;
+    for (var h = 0; h < crownHeartPts.length; h++) {
+        var hp = crownHeartPts[h];
+        var hProj = project(hp.x * hBeat, centerY + hp.y * hBeat, hp.z * hBeat, hSpin);
+        var tw = 0.65 + 0.35 * Math.sin(time * 4 + hp.ph);
+        var hSz = hp.size * hProj.scale * tw;
+        ctx.globalAlpha = 0.92 * intro * vis;
+        ctx.drawImage(sprites[hp.c], hProj.x - hSz / 2, hProj.y - hSz / 2, hSz, hSz);
+    }
+
+    ctx.restore();
+}
+
+// ==================== 飘落幸运五瓣丁香花雨 + 触控仙尘 ====================
+function drawSingleLilacFlower(cx, cy, size, petals, rot, tilt, alpha, lucky) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(rot);
+    ctx.scale(1, 0.55 + 0.45 * Math.abs(Math.cos(tilt)));
+    ctx.globalAlpha = alpha;
+
+    for (var i = 0; i < petals; i++) {
+        ctx.save();
+        ctx.rotate((i / petals) * TAU);
+        var pg = ctx.createRadialGradient(0, -size * 0.45, 0, 0, -size * 0.45, size * 0.75);
+        if (lucky) {
+            pg.addColorStop(0, '#fff7ff');
+            pg.addColorStop(0.55, '#e5b8ff');
+            pg.addColorStop(1, '#b97aff');
+        } else {
+            pg.addColorStop(0, '#f4e6ff');
+            pg.addColorStop(0.65, '#c996ff');
+            pg.addColorStop(1, '#985ce8');
+        }
+        ctx.fillStyle = pg;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(-size * 0.44, -size * 0.52, 0, -size);
+        ctx.quadraticCurveTo(size * 0.44, -size * 0.52, 0, 0);
+        ctx.fill();
+        ctx.restore();
+    }
+
+    ctx.fillStyle = lucky ? '#ffe6a3' : '#fff2ff';
+    if (lucky) {
+        ctx.shadowColor = 'rgba(255, 220, 140, 0.95)';
+        ctx.shadowBlur = 8;
+    }
+    ctx.beginPath();
+    ctx.arc(0, 0, size * 0.17, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+}
+
+function drawLilacRainAndDust(dt) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-over';
+    for (var i = 0; i < lilacBlossoms.length; i++) {
+        var b = lilacBlossoms[i];
+        b.y += b.vy * dt * 60;
+        b.x += b.vx * dt * 60 + Math.sin(b.sway + b.y * 0.012) * 0.45;
+        b.rot += b.rotSpd * dt * 60;
+        b.tilt += b.tiltSpd * dt * 60;
+        if (b.y > H + 16) { b.y = -16; b.x = rand(W); }
+        if (b.x < -16) b.x = W + 16;
+        if (b.x > W + 16) b.x = -16;
+
+        drawSingleLilacFlower(b.x, b.y, b.size, b.petals, b.rot, b.tilt, b.alpha, b.lucky);
+    }
+
+    ctx.globalCompositeOperation = 'lighter';
+    for (var d = cursorDust.length - 1; d >= 0; d--) {
+        var cd = cursorDust[d];
+        cd.life += dt;
+        if (cd.life >= cd.max) { cursorDust.splice(d, 1); continue; }
+        cd.x += cd.vx * dt;
+        cd.y += cd.vy * dt;
+        var ck = 1 - cd.life / cd.max;
+        var cSz = cd.size * ck;
+        ctx.globalAlpha = ck * 0.85;
+        ctx.drawImage(sprites[cd.c], cd.x - cSz / 2, cd.y - cSz / 2, cSz, cSz);
+    }
+    ctx.restore();
+}
+
+// ==================== 祝福语与专属 To: Qq 题字 ====================
+function drawFourPointSparkle(cx, cy, r, alpha) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = '#faf2ff';
+    ctx.shadowColor = 'rgba(210, 165, 255, 0.95)';
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    for (var i = 0; i < 8; i++) {
+        var rad = i % 2 === 0 ? r : r * 0.24;
+        var a = i * Math.PI / 4;
+        var px = Math.cos(a) * rad, py = Math.sin(a) * rad;
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+}
+
+function drawGreetingAndDedication(time, intro) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    var mainSize = Math.max(34, Math.min(74, W * 0.062));
+    var yMain = H * 0.862;
+    var shift = 0.5 + 0.5 * Math.sin(time * 0.9);
+
+    ctx.globalAlpha = Math.min(1, Math.max(0, (intro - 0.15) / 0.85));
+    ctx.font = 'italic bold ' + mainSize + 'px "Brush Script MT","Segoe Script","Snell Roundhand",cursive';
+    var gMain = ctx.createLinearGradient(0, yMain - mainSize / 2, 0, yMain + mainSize / 2);
+    gMain.addColorStop(0, '#fcf8ff');
+    gMain.addColorStop(0.36 + shift * 0.18, '#dfc2ff');
+    gMain.addColorStop(0.74, '#b574ff');
+    gMain.addColorStop(1, '#7c3aed');
+    ctx.fillStyle = gMain;
+    ctx.shadowColor = 'rgba(175, 110, 255, 0.85)';
+    ctx.shadowBlur = 26 + 10 * Math.sin(time * 2);
+    ctx.fillText('Merry Christmas', W / 2, yMain);
+
+    var fadeDed = Math.min(1, Math.max(0, (time - 0.7) / 1.5));
+    fadeDed = 1 - Math.pow(1 - fadeDed, 3);
+    if (fadeDed > 0.01) {
+        var dedSize = Math.max(22, Math.min(39, W * 0.031));
+        var yDed = Math.min(H - dedSize * 0.82, yMain + mainSize * 0.66 + 9);
+        var label = 'To:\u2009Qq';
+
+        ctx.font = 'italic bold ' + dedSize + 'px "Palatino","Palatino Linotype","Book Antiqua","Georgia","Times New Roman",serif';
+        var textW = ctx.measureText(label).width;
+        var halfSpan = textW / 2 + dedSize * 1.05;
+
+        ctx.shadowBlur = 0;
+        ctx.shadowColor = 'transparent';
+        var lineLen = Math.min(W * 0.14, Math.max(36, dedSize * 2.3));
+
+        var leftGrad = ctx.createLinearGradient(W / 2 - halfSpan - lineLen, yDed, W / 2 - halfSpan, yDed);
+        leftGrad.addColorStop(0, 'rgba(215, 185, 255, 0)');
+        leftGrad.addColorStop(1, 'rgba(235, 215, 255, ' + (0.75 * fadeDed) + ')');
+        ctx.strokeStyle = leftGrad;
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.moveTo(W / 2 - halfSpan - lineLen, yDed);
+        ctx.lineTo(W / 2 - halfSpan, yDed);
+        ctx.stroke();
+
+        var rightGrad = ctx.createLinearGradient(W / 2 + halfSpan, yDed, W / 2 + halfSpan + lineLen, yDed);
+        rightGrad.addColorStop(0, 'rgba(235, 215, 255, ' + (0.75 * fadeDed) + ')');
+        rightGrad.addColorStop(1, 'rgba(215, 185, 255, 0)');
+        ctx.strokeStyle = rightGrad;
+        ctx.beginPath();
+        ctx.moveTo(W / 2 + halfSpan, yDed);
+        ctx.lineTo(W / 2 + halfSpan + lineLen, yDed);
+        ctx.stroke();
+
+        var flRot = time * 0.45;
+        drawSingleLilacFlower(W / 2 - halfSpan + dedSize * 0.38, yDed, dedSize * 0.25, 5, flRot, 0, fadeDed * 0.9, true);
+        drawSingleLilacFlower(W / 2 + halfSpan - dedSize * 0.38, yDed, dedSize * 0.25, 5, -flRot, 0, fadeDed * 0.9, true);
+        drawFourPointSparkle(W / 2 - halfSpan - 4, yDed, dedSize * 0.14, fadeDed * (0.6 + 0.4 * Math.sin(time * 3.2)));
+        drawFourPointSparkle(W / 2 + halfSpan + 4, yDed, dedSize * 0.14, fadeDed * (0.6 + 0.4 * Math.sin(time * 3.2 + 1.4)));
+
+        ctx.globalAlpha = fadeDed;
+        ctx.font = 'italic bold ' + dedSize + 'px "Palatino","Palatino Linotype","Book Antiqua","Georgia","Times New Roman",serif';
+        var shimmer = 0.5 + 0.5 * Math.sin(time * 1.6);
+        var gDed = ctx.createLinearGradient(W / 2 - textW / 2, yDed - dedSize / 2, W / 2 + textW / 2, yDed + dedSize / 2);
+        gDed.addColorStop(0, '#fffdf7');
+        gDed.addColorStop(0.32 + shimmer * 0.2, '#ffe6b8');
+        gDed.addColorStop(0.72, '#e4c2ff');
+        gDed.addColorStop(1, '#c58cff');
+
+        ctx.fillStyle = gDed;
+        ctx.shadowColor = 'rgba(185, 125, 255, 0.88)';
+        ctx.shadowBlur = 20 + 8 * Math.sin(time * 2.4);
+        ctx.fillText(label, W / 2, yDed);
+    }
+
+    ctx.restore();
+}
+
+// ==================== 摄像头实时手势识别（张手 -> 双猫 / 合手 -> 圣诞树） ====================
+var camActive = false;
+var camStream = null;
+var handsDetector = null;
+var mpScriptLoaded = false;
+var handLoopBusy = false;
+var openStreak = 0;
+var closeStreak = 0;
+
+var btnCam = document.getElementById('btn-cam');
+var btnMorph = document.getElementById('btn-morph');
+var camPanel = document.getElementById('cam-panel');
+var camVideo = document.getElementById('cam-video');
+var camOverlay = document.getElementById('cam-overlay');
+var camCtx = camOverlay ? camOverlay.getContext('2d') : null;
+var gestureBadge = document.getElementById('gesture-badge');
+
+function dist2D(a, b) {
+    var dx = a.x - b.x, dy = a.y - b.y;
+    return Math.sqrt(dx * dx + dy * dy);
+}
+
+function loadScript(src) {
+    return new Promise(function (resolve, reject) {
+        var s = document.createElement('script');
+        s.src = src;
+        s.crossOrigin = 'anonymous';
+        s.onload = resolve;
+        s.onerror = reject;
+        document.head.appendChild(s);
+    });
+}
+
+function drawHandSkeleton(landmarksList) {
+    if (!camCtx || !camOverlay) return;
+    var cw = camOverlay.width, ch = camOverlay.height;
+    camCtx.clearRect(0, 0, cw, ch);
+    if (!landmarksList || !landmarksList.length) return;
+
+    var pairs = [
+        [0,1],[1,2],[2,3],[3,4],
+        [0,5],[5,6],[6,7],[7,8],
+        [5,9],[9,10],[10,11],[11,12],
+        [9,13],[13,14],[14,15],[15,16],
+        [13,17],[17,18],[18,19],[19,20],[0,17]
+    ];
+
+    camCtx.strokeStyle = 'rgba(220, 175, 255, 0.85)';
+    camCtx.lineWidth = 1.6;
+    for (var h = 0; h < landmarksList.length; h++) {
+        var lm = landmarksList[h];
+        camCtx.beginPath();
+        for (var p = 0; p < pairs.length; p++) {
+            var a = lm[pairs[p][0]], b = lm[pairs[p][1]];
+            camCtx.moveTo(a.x * cw, a.y * ch);
+            camCtx.lineTo(b.x * cw, b.y * ch);
+        }
+        camCtx.stroke();
+
+        camCtx.fillStyle = '#fff5ff';
+        for (var i = 0; i < lm.length; i++) {
+            camCtx.beginPath();
+            camCtx.arc(lm[i].x * cw, lm[i].y * ch, i % 4 === 0 ? 2.6 : 1.7, 0, TAU);
+            camCtx.fill();
+        }
+    }
+}
+
+function onHandResults(results) {
+    var multi = results && results.multiHandLandmarks ? results.multiHandLandmarks : [];
+    drawHandSkeleton(multi);
+
+    if (!multi.length) {
+        openStreak = Math.max(0, openStreak - 1);
+        closeStreak = Math.max(0, closeStreak - 1);
+        if (gestureBadge) gestureBadge.textContent = '🖐️ 张手变双猫 · ✊ 合手回圣诞树';
+        return;
+    }
+
+    // 情况1：双手合十 / 合拢也算「合手」
+    var palmsTogether = false;
+    if (multi.length >= 2) {
+        var c0 = multi[0][9], c1 = multi[1][9];
+        if (dist2D(c0, c1) < 0.16) palmsTogether = true;
+    }
+
+    // 统计单手五指伸展数量
+    var lm = multi[0];
+    var wrist = lm[0];
+    var fingers = [[8, 6], [12, 10], [16, 14], [20, 18]];
+    var extended = 0;
+    for (var f = 0; f < fingers.length; f++) {
+        if (dist2D(lm[fingers[f][0]], wrist) > dist2D(lm[fingers[f][1]], wrist) * 1.16) {
+            extended++;
+        }
+    }
+    if (dist2D(lm[4], lm[17]) > dist2D(lm[2], lm[17]) * 1.18) {
+        extended++;
+    }
+
+    if (!palmsTogether && extended >= 4) {
+        openStreak++;
+        closeStreak = 0;
+        if (gestureBadge) gestureBadge.textContent = '🖐️ 识别到张手 · 召唤两只小猫！';
+        if (openStreak >= 4) {
+            setMode('cats', '🖐️ 张手魔法');
+        }
+    } else if (palmsTogether || extended <= 1) {
+        closeStreak++;
+        openStreak = 0;
+        if (gestureBadge) gestureBadge.textContent = '✊ 识别到合手 · 变回丁香圣诞树！';
+        if (closeStreak >= 4) {
+            setMode('tree', '✊ 合手魔法');
+        }
+    } else {
+        openStreak = Math.max(0, openStreak - 1);
+        closeStreak = Math.max(0, closeStreak - 1);
+        if (gestureBadge) gestureBadge.textContent = '✨ 请完全张开手掌或合拢手掌';
+    }
+}
+
+function stopCamera() {
+    camActive = false;
+    openStreak = 0;
+    closeStreak = 0;
+    if (camStream) {
+        var tracks = camStream.getTracks();
+        for (var i = 0; i < tracks.length; i++) tracks[i].stop();
+        camStream = null;
+    }
+    if (camVideo) camVideo.srcObject = null;
+    if (camCtx && camOverlay) camCtx.clearRect(0, 0, camOverlay.width, camOverlay.height);
+    if (camPanel) camPanel.classList.remove('open');
+    if (btnCam) {
+        btnCam.textContent = '📷 开启手势魔法';
+        btnCam.classList.remove('active');
+    }
+}
+
+async function pumpHandsFrame() {
+    if (!camActive) return;
+    if (handsDetector && camVideo && camVideo.readyState >= 2 && !handLoopBusy) {
+        handLoopBusy = true;
+        try {
+            await handsDetector.send({ image: camVideo });
+        } catch (err) {
+            // 忽略单帧异常
+        }
+        handLoopBusy = false;
+    }
+    if (camActive) requestAnimationFrame(pumpHandsFrame);
+}
+
+async function startCamera() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showToast('当前环境不支持摄像头，可直接点右侧按钮或按空格键体验 🐾');
+        return;
+    }
+
+    if (btnCam) btnCam.textContent = '⏳ 正在开启摄像头…';
+    try {
+        camStream = await navigator.mediaDevices.getUserMedia({
+            video: { width: { ideal: 320 }, height: { ideal: 240 }, facingMode: 'user' },
+            audio: false
+        });
+        camVideo.srcObject = camStream;
+        await camVideo.play();
+    } catch (e) {
+        if (btnCam) btnCam.textContent = '📷 开启手势魔法';
+        showToast('未获取到摄像头权限，可直接点「召唤两只小猫」或按空格键体验');
+        return;
+    }
+
+    camActive = true;
+    if (camPanel) camPanel.classList.add('open');
+    if (btnCam) {
+        btnCam.textContent = '📷 关闭手势魔法';
+        btnCam.classList.add('active');
+    }
+    if (gestureBadge) gestureBadge.textContent = '✨ 正在加载手势识别模型…';
+
+    try {
+        if (!mpScriptLoaded && typeof window.Hands === 'undefined') {
+            await loadScript('https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js');
+            mpScriptLoaded = true;
+        }
+        if (!handsDetector && typeof window.Hands !== 'undefined') {
+            handsDetector = new window.Hands({
+                locateFile: function (file) {
+                    return 'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/' + file;
+                }
+            });
+            handsDetector.setOptions({
+                maxNumHands: 2,
+                modelComplexity: 0,
+                minDetectionConfidence: 0.62,
+                minTrackingConfidence: 0.55
+            });
+            handsDetector.onResults(onHandResults);
+        }
+        if (gestureBadge) gestureBadge.textContent = '🖐️ 张手变双猫 · ✊ 合手回圣诞树';
+        showToast('手势魔法已开启：对着镜头张手召唤双猫，合手变回圣诞树 ✨');
+        pumpHandsFrame();
+    } catch (err) {
+        if (gestureBadge) gestureBadge.textContent = '⚠️ 手势模型需联网加载，可按空格键切换';
+        showToast('手势模型加载失败（需联网），可直接点按钮或按空格键体验 🐾');
+    }
+}
+
+if (btnCam) {
+    btnCam.addEventListener('click', function (e) {
+        e.stopPropagation();
+        if (camActive) stopCamera(); else startCamera();
+    });
+}
+if (btnMorph) {
+    btnMorph.addEventListener('click', function (e) {
+        e.stopPropagation();
+        setMode(targetMode === 'tree' ? 'cats' : 'tree');
+    });
+}
+
+// 键盘空格键快捷切换（演示超方便）
+window.addEventListener('keydown', function (e) {
+    if (e.code === 'Space') {
+        e.preventDefault();
+        setMode(targetMode === 'tree' ? 'cats' : 'tree');
+    }
+});
+
+// ==================== 鼠标/触控交互 ====================
+function onPointerMove(e) {
+    var rect = canvas.getBoundingClientRect();
+    var clientX = e.touches && e.touches.length ? e.touches[0].clientX : e.clientX;
+    var clientY = e.touches && e.touches.length ? e.touches[0].clientY : e.clientY;
+    var x = clientX - rect.left;
+    var y = clientY - rect.top;
+    pointer.tx = x / Math.max(1, W);
+    pointer.ty = y / Math.max(1, H);
+    pointer.active = true;
+
+    if (cursorDust.length < 70 && Math.random() < 0.7) {
+        cursorDust.push({
+            x: x + rand(5, -5), y: y + rand(5, -5),
+            vx: rand(22, -22), vy: rand(18, -28),
+            size: rand(16, 8), life: 0, max: rand(0.75, 0.35),
+            c: Math.random() < 0.5 ? 0 : (Math.random() < 0.5 ? 5 : 4)
+        });
+    }
+}
+
+function onPointerDown(e) {
+    onPointerMove(e);
+    var rect = canvas.getBoundingClientRect();
+    var clientX = e.touches && e.touches.length ? e.touches[0].clientX : e.clientX;
+    var clientY = e.touches && e.touches.length ? e.touches[0].clientY : e.clientY;
+    var x = clientX - rect.left;
+    var y = Math.min(H * 0.70, Math.max(H * 0.08, clientY - rect.top));
+    var r = Math.random();
+    var clickType = r < 0.38 ? 'doubleHeart' : (r < 0.72 ? 'lilacBloom' : 'wisteria');
+    launchRocket(x, y, clickType);
+}
+
+window.addEventListener('pointermove', onPointerMove);
+canvas.addEventListener('pointerdown', onPointerDown);
+
+// ==================== 主渲染循环 ====================
+var last = 0;
+var startTime = 0;
+
+function render() {
+    var now = (window.performance && performance.now) ? performance.now() : Date.now();
+    if (!startTime) startTime = now;
+    var time = (now - startTime) / 1000;
+    var dt = last ? Math.min(0.05, time - last) : 0.016;
+    last = time;
+
+    var intro = Math.min(1, time / 2.5);
+    intro = 1 - Math.pow(1 - intro, 3);
+
+    // 圣诞树凝聚完成后，优雅浮现「开启手势魔法」按钮
+    if (!uiShown && time > 2.35) {
+        uiShown = true;
+        var ui = document.getElementById('magic-ui');
+        if (ui) ui.classList.add('visible');
+    }
+
+    // 平滑推进「圣诞树 <-> 两只小猫」形态进度（带绚烂炸开缓冲）
+    var targetVal = (targetMode === 'cats') ? 1 : 0;
+    var morphSpeed = 0.62;
+    if (morph < targetVal) {
+        morph = Math.min(1, morph + dt * morphSpeed);
+    } else if (morph > targetVal) {
+        morph = Math.max(0, morph - dt * morphSpeed);
+    }
+
+    pointer.x += (pointer.tx - pointer.x) * 0.06;
+    pointer.y += (pointer.ty - pointer.y) * 0.06;
+    camYaw = (pointer.x - 0.5) * 0.32;
+    camPitch = 0.07 + (pointer.y - 0.5) * 0.13;
+
+    var angle = time * 0.30 + Math.sin(time * 0.36) * 0.08;
+
+    drawBackground(time, dt);
+    updateAndDrawFireworks(time, dt);
+    drawStarlightMirrorBase(time, angle, intro);
+    drawTreeAndCats(time, angle, intro);
+    drawCuteCatFaces(time);
+    drawRomanticOrbits(time, dt, angle, intro);
+    drawCrownTopper(time, angle, intro);
+    drawLilacRainAndDust(dt);
+    drawGreetingAndDedication(time, intro);
+}
+
+function rafLoop() {
+    render();
+    requestAnimationFrame(rafLoop);
+}
+
+for (var i = 0; i < PALETTE.length; i++) sprites.push(makeSprite(PALETTE[i], 0.14));
+for (var j = 0; j < FW_COLORS.length; j++) fwSprites.push(makeSprite(FW_COLORS[j], 0.18));
+
+window.addEventListener('resize', resize);
+resize();
+
+launchRocket(W * 0.21, H * 0.25, 'lilacBloom', 0.58);
+launchRocket(W * 0.79, H * 0.22, 'doubleHeart', 0.34);
+
+requestAnimationFrame(rafLoop);
+})();
+</script>
+</body>
+</html>
